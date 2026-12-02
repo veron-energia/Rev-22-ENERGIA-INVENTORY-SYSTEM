@@ -86,6 +86,9 @@ const built = await build({
       import * as real from ${JSON.stringify(realBookingLink)};
       export const REFERRAL_BOOKING_PAGE = real.REFERRAL_BOOKING_PAGE;
       export const referralBookingPrefix = real.referralBookingPrefix;
+      // 549: the page also links to cal.com's own pages for a booking it shows.
+      export const calcomRescheduleUrl = real.calcomRescheduleUrl;
+      export const calcomCancelUrl = real.calcomCancelUrl;
       export function referralBookingUrl(booking) {
         globalThis.__bookings.push({ booking: { ...booking }, url: real.referralBookingUrl(booking) });
         return '#booking';
@@ -347,7 +350,9 @@ test('S: a database without 484 (PGRST202): the same six keys go to affiliate_re
   assert.equal(signups().length, 2);
   assert.ok(document.body.textContent.includes('You are already registered'));
   assert.ok(document.body.textContent.includes(EXISTING.data.message));
-  assert.equal(globalThis.__bookings.length, 0);
+  // 42775d0 + 549 (the owner, 27 Nov 2026): not sent to book; the Book button is offered instead.
+  assert.equal(dom.window.location.hash, '', 'not sent to book');
+  assert.ok(document.querySelector('[data-action="book-first-visit"]'), 'the Book button is offered');
 
   await open(backend({ signup: { affiliate_referral_signup: failure('P0001', 'CUSTOMER_PHONE_REVIEW: Enter a valid international phone number.') } }));
   await fill();
@@ -400,15 +405,17 @@ test('S: every other error shows as before, with no second call', async () => {
   assert.deepEqual(errorText(), Array(2).fill('This link is not accepting registrations.'));
 });
 
-test('S: someone already registered stays on the page and is told nothing changed', async () => {
+test('S: someone already registered is told nothing changed and offered the Book button, not sent to book', async () => {
   await open(backend({ signup: { affiliate_referral_signup_with_notice: EXISTING } }));
   await fill();
   await d.click(ctaOf(cards()[0]));
   assert.equal(signups().length, 1);
   assert.ok(document.body.textContent.includes('You are already registered'));
   assert.ok(document.body.textContent.includes(EXISTING.data.message));
-  assert.equal(globalThis.__bookings.length, 0, 'not sent to book');
-  assert.equal(dom.window.location.hash, '');
+  // 42775d0 + 549 (the owner, 27 Nov 2026): the button books a first visit with no affiliate in the title.
+  assert.ok(document.querySelector('[data-action="book-first-visit"]'), 'the Book button is offered');
+  assert.ok(globalThis.__bookings.length >= 1 && globalThis.__bookings.every(b => !b.booking.affiliateLabel), 'no affiliate label');
+  assert.equal(dom.window.location.hash, '', 'not sent to book');
 });
 
 test('S: a name and a valid phone are still checked first, and nothing is sent without them', async () => {
@@ -428,7 +435,7 @@ test('the source: both functions are called by name (the permission check reads 
   // scripts/permissions/client-rpcs-are-granted.mjs finds the functions the app calls with this pattern.
   const RPC_CALLER = /(?:(?<!\badmin)\.rpc|\bcallerRpc)\(\s*'([a-z0-9_]+)'/g;
   assert.deepEqual([...page.matchAll(RPC_CALLER)].map(m => m[1]).sort(),
-    ['affiliate_referral_signup', 'affiliate_referral_signup_with_notice', 'public_affiliate_referral_info']);
+    ['affiliate_referral_signup', 'affiliate_referral_signup_with_notice', 'public_affiliate_referral_info', 'referral_booking_lookup']);
   assert.match(page, /supabase\.rpc\('affiliate_referral_signup_with_notice', \{ \.\.\.args, p_notice: REFERRAL_NOTICE_VERSION \}\)/);
   assert.match(page, /if \(error\?\.code === 'PGRST202'\) \(\{ data, error \} = await supabase\.rpc\('affiliate_referral_signup', args\)\);/);
   assert.equal(page.match(/PGRST202/g).length, 2, 'the one condition (and its comment)');
