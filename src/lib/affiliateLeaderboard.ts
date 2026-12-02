@@ -44,6 +44,27 @@ export function monthLabel(ym: string): string {
 
 export const moneyAmount = (n: number | null | undefined) => `S$${Number(n ?? 0).toFixed(2)}`;
 
+/** "S$1,234.50": two decimals and thousands separators (the page's figures). */
+export const moneyGrouped = (n: number | null | undefined) =>
+  `S$${Number(n ?? 0).toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** 1 -> "1st", 2 -> "2nd", 11 -> "11th", 23 -> "23rd". */
+export function ordinal(n: number): string {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+export const friendsText = (n: number | null | undefined) => `${Number(n ?? 0)} ${Number(n) === 1 ? 'friend' : 'friends'}`;
+
+/** "Testing A." -> "TA" (first letters of the first two words). */
+export function initialsOf(name: string): string {
+  return name.split(/\s+/).map(w => w.replace(/[^A-Za-z]/g, '')).filter(Boolean).map(w => w.charAt(0)).join('').slice(0, 2).toUpperCase() || '?';
+}
+
+/** "2026-12" -> "December". */
+export const monthName = (ym: string) => monthLabel(ym).split(' ')[0];
+
 // The rule line under the controls, per board.
 export function ruleLine(c: BoardCategory, p: BoardPeriod, min: LeaderboardMinimum): string {
   if (p === 'lifetime') return c === 'commission' ? 'Everyone with commission is ranked.' : 'Everyone with a friend counted is ranked.';
