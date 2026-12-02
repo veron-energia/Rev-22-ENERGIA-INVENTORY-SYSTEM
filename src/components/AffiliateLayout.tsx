@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { Leaf, LayoutDashboard, Users, TrendingUp, Wallet, QrCode, UserCircle, ScrollText, LogOut, Menu, X } from 'lucide-react';
+import { Leaf, LayoutDashboard, Users, TrendingUp, Trophy, Wallet, QrCode, UserCircle, ScrollText, LogOut, Menu, X } from 'lucide-react';
 import VerifyEmailBanner from './VerifyEmailBanner';
 import AffiliatePortalNotice from './AffiliatePortalNotice';
 import { usePortalAccess } from '../lib/affiliatePortalAccess';
@@ -10,6 +10,7 @@ const NAV = [
   { to: '/affiliate/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/affiliate/network', label: 'My Network', icon: Users },
   { to: '/affiliate/earnings', label: 'Earnings', icon: TrendingUp },
+  { to: '/affiliate/leaderboard', label: 'Leaderboard', icon: Trophy },
   { to: '/affiliate/payouts', label: 'Payouts', icon: Wallet },
   { to: '/affiliate/referral', label: 'My Referral QR', icon: QrCode },
   { to: '/affiliate/account', label: 'Account', icon: UserCircle },

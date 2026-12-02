@@ -330,7 +330,9 @@ declare
       'affiliate_portal_details()',
       -- 531: the signed-in affiliate's own email, verified by the code from the verify email
       -- (only once 531 is in)
-      'confirm_affiliate_email_code(text)'];
+      'confirm_affiliate_email_code(text)',
+      -- 550: the leaderboards (other affiliates by short name only; only once 550 is in)
+      'affiliate_portal_leaderboard(text)'];
   -- Answer only about the caller: the policy helpers and their kin. Rules on
   -- tables call several of them, so signed-in logins keep them
   -- (function-grants.sql check 4).
@@ -500,6 +502,7 @@ begin
       and not (pg_temp.has_515() and x = any (pg_temp.sof_515_revoked()))
       and not (not pg_temp.has_531() and x = 'confirm_affiliate_email_code(text)')
       and not (x = 'referral_booking_lookup(text,text,text)' and to_regprocedure('public.' || x) is null)
+      and not (x = 'affiliate_portal_leaderboard(text)' and to_regprocedure('public.' || x) is null)
       and not (pg_temp.has_533() and x = any (pg_temp.sof_533_revoked()));
   -- 533: the two it closed are the service role's and the server's alone.
   if pg_temp.has_533() then
@@ -762,6 +765,10 @@ begin
     ('class date add',         'om',     false, false, 'select public.class_save_session(gen_random_uuid(), null, ''{}'')::text'),
     ('class date remove',      'om',     false, false, 'select public.class_remove_session(gen_random_uuid())::text'),
     ('class details',          'om',     false, false, 'select public.class_save_details(gen_random_uuid(), ''{}'')::text'),
+    -- 550: the leaderboards as Owners and Managers see them, and hiding an affiliate from them (no such
+    -- affiliate in the call, so it answers its own refusal to those who may); only where 550 is in
+    ('leaderboards',           'om',     true,  false, 'select public.affiliate_leaderboard_staff()::text'),
+    ('leaderboard hide',       'om',     false, false, 'select public.set_affiliate_leaderboard_hidden(gen_random_uuid(), true, null)::text'),
     -- 426: Change rental terms and the special product form, Owners and Managers
     -- (no such rental or product in the fixture, so each answers its own refusal);
     -- the old wallet payment is the service role's alone (check 1 below)
@@ -798,6 +805,7 @@ begin
     ('default store',          'all~',   true,  false, 'select coalesce(public.my_assigned_store_id()::text, '''')')
   ) x(label, who, must_ok, shows_data, sql)
   loop
+    continue when r.label like 'leaderboard%' and to_regprocedure('public.affiliate_leaderboard_staff(text)') is null;  -- before 550
     v_may := case rtrim(r.who, '~')
       when 'all' then c_staff
       when 'a' then c_staff
@@ -905,6 +913,7 @@ begin
     ('affiliate', 'select public.affiliate_portal_payouts()::text'),
     ('affiliate', 'select public.affiliate_portal_referral_info()::text'),
     ('affiliate', 'select public.affiliate_portal_campaign_progress()::text'),
+    ('affiliate', 'select public.affiliate_portal_leaderboard()::text'),  -- 550, where it is in
     ('anon',      'select public.survey_link_info(''sofx-no-such-link'')::text'),
     ('anon',      'select count(*)::text from public.active_customer_source_options()'),
     ('anon',      'select public.public_affiliate_referral_info(''SOFX-NO-CODE'')::text'),
@@ -921,6 +930,7 @@ begin
     ('server',    'select public.dashboard_summary()::text')
   ) x(who, sql)
   loop
+    continue when strpos(r.sql, 'affiliate_portal_leaderboard') > 0 and to_regprocedure('public.affiliate_portal_leaderboard(text)') is null;
     v_out := pg_temp.sof_try(r.who, pg_temp.sof_sql(r.sql));
     v_state := split_part(v_out, chr(9), 1);
     if v_state <> 'ok' then

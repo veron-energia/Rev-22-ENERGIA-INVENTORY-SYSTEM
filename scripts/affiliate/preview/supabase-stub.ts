@@ -46,6 +46,36 @@ const PROGRESS = {
               status: params.get('promo') === 'running' ? 'provisional' : 'final' },
   counted: 0, not_yet_visited: 0, referred_in_window: 0, tier_reached: null, next_tier: 10, to_next: 10, reward_tier: null, reward_given_at: null,
 };
+
+// The leaderboard (550), invented names only. ?lb=ranked (default) | below | hidden | unverified | empty | outside (viewer is 23rd) | fail.
+// Commission boards carry a figure for the viewer's own row only; friends boards for everyone.
+const LB = params.get('lb') ?? 'ranked';
+const lbMonths = ['2026-12', '2026-11', '2026-10', '2026-09', '2026-08', '2026-07', '2026-06', '2026-05', '2026-04', '2026-03', '2026-02', '2026-01'];
+const lbNames = ['Testing Amber T.', 'Testing Bo K.', 'Testing Cleo M.', 'Testing Dev R.', 'Testing Eli S.', 'Testing Fay L.', 'Testing Gus P.', 'Testing Hana W.', 'Testing Ivo N.', 'Testing Jun Q.'];
+function lbBoard(money: boolean): Record<string, unknown> {
+  if (LB === 'empty') return { ranked: 0, top: [], me: { rank: null, value: 0, status: 'none', needed: null } };
+  const meAt = LB === 'ranked' ? 3 : -1;
+  const top = lbNames.map((name, i) => {
+    const isMe = i + 1 === meAt;
+    return { rank: i + 1, name: isMe ? 'Ada P.' : name, value: money ? (isMe ? 612.5 : null) : 14 - i, me: isMe };
+  });
+  const me = LB === 'ranked' ? { rank: 3, value: money ? 612.5 : 12, status: 'ranked', needed: null }
+    : LB === 'outside' ? { rank: 23, value: money ? 305.2 : 3, status: 'ranked', needed: null }
+    : LB === 'below' ? { rank: null, value: money ? 120 : 1, status: 'below_minimum', needed: money ? 180 : 2 }
+    : LB === 'hidden' ? { rank: null, value: money ? 400 : 5, status: 'hidden', needed: null }
+    : { rank: null, value: 0, status: 'none', needed: null };
+  return { ranked: LB === 'outside' ? 30 : 10, top, me };
+}
+function leaderboardAnswer(args: Record<string, unknown> | undefined) {
+  const month = (args?.p_month as string | null) ?? lbMonths[0];
+  if (!lbMonths.includes(month)) return { data: null, error: { message: 'Unknown month', code: '22023' } };
+  const canView = LB !== 'unverified';
+  return answer({
+    month, months: lbMonths, minimum: { commission: 300, friends: 3 },
+    viewer: { can_view: canView, verified: canView, short_name: canView ? 'Ada P.' : null },
+    boards: canView ? { commission_month: lbBoard(true), commission_lifetime: lbBoard(true), friends_month: lbBoard(false), friends_lifetime: lbBoard(false) } : {},
+  });
+}
 let pending: { changes: Record<string, string>; step: 'current' | 'new'; lost?: boolean } | null = null;
 const answer = (data: unknown) => ({ data, error: null });
 function detailsStep(body: Record<string, unknown>) {
@@ -81,7 +111,8 @@ export const supabase = {
         : { data: {}, error: { message: 'Invalid login credentials' } };
     },
   },
-  rpc: async (fn: string) => {
+  rpc: async (fn: string, args?: Record<string, unknown>) => {
+    if (fn === 'affiliate_portal_leaderboard') return LB === 'fail' ? { data: null, error: { message: 'Failed to fetch' } } : leaderboardAnswer(args);
     // ?portal=unproven: a login whose link to its record is not confirmed yet (508);
     // ?portal=suspended: a suspended affiliate, the portal closed (509).
     if (fn === 'affiliate_portal_me') return answer(params.get('portal') === 'suspended' ? { status: 'suspended', portal_closed: true }

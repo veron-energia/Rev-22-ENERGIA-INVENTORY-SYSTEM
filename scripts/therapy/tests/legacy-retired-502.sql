@@ -65,6 +65,12 @@
 \set t502_mig `cat supabase/502_legacy_therapy_retired.sql`
 \set t502_undo `cat scripts/therapy/undo-502.sql`
 begin;
+-- 550 (the leaderboards): where it is in, its UNDO goes first of all, before 548's (548's UNDO checks
+-- that the functions after it are production's after 549).
+select to_regprocedure('public.affiliate_portal_leaderboard(text)') is not null as t550_in \gset
+\if :t550_in
+\ir ../../affiliate-leaderboard/undo-550.sql
+\endif
 -- 548 (the Class page): where it is in, its UNDO goes first of all, before 547's (it calls 540's
 -- inventory_manager_guard, which 540's UNDO refuses while any other function uses it).
 select to_regprocedure('public.class_page_data()') is not null as t548_in \gset

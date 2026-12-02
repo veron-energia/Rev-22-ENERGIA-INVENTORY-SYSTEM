@@ -298,6 +298,11 @@ declare
                              'class_line_units','class_live_seats','trg_class_seat_date_capacity',
                              -- 548 v3: the trigger function of the two invoice_items triggers (a changed or removed class line)
                              'trg_class_line_changed',
+                             -- 550: the leaderboards' short name, months, Tier 1 friend facts and rows (the portal's
+                             -- affiliate_portal_leaderboard and the Owner / Manager affiliate_leaderboard_staff call
+                             -- them, as the definer); they read every affiliate's figures and names
+                             'affiliate_leaderboard_short_name','affiliate_leaderboard_months',
+                             'affiliate_leaderboard_friend_facts','affiliate_leaderboard_rows',
                              -- 431: the module an audit entry is filed under, the trigger that
                              -- files an entry saved with none, and write_audit_ex, which saves
                              -- any audit entry it is given (service role only, like write_audit)

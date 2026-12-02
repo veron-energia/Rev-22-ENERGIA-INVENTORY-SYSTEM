@@ -64,6 +64,7 @@ const AffiliateRulesPage = lazyPage(() => import('./pages/AffiliateRulesPage'));
 const AffiliateDashboardPage = lazyPage(() => import('./pages/AffiliateDashboardPage'));
 const AffiliateNetworkPage = lazyPage(() => import('./pages/AffiliateNetworkPage'));
 const AffiliateEarningsPage = lazyPage(() => import('./pages/AffiliateEarningsPage'));
+const AffiliateLeaderboardPage = lazyPage(() => import('./pages/AffiliateLeaderboardPage'));
 const AffiliatePayoutsPage = lazyPage(() => import('./pages/AffiliatePayoutsPage'));
 const AffiliateReferralPage = lazyPage(() => import('./pages/AffiliateReferralPage'));
 const AffiliateAccountPage = lazyPage(() => import('./pages/AffiliateAccountPage'));
@@ -109,6 +110,7 @@ const AppRoutes: React.FC = () => {
       <Route path="/affiliate/dashboard" element={<AffiliateProtected><AffiliateDashboardPage /></AffiliateProtected>} />
       <Route path="/affiliate/network" element={<AffiliateProtected><AffiliateNetworkPage /></AffiliateProtected>} />
       <Route path="/affiliate/earnings" element={<AffiliateProtected><AffiliateEarningsPage /></AffiliateProtected>} />
+      <Route path="/affiliate/leaderboard" element={<AffiliateProtected><AffiliateLeaderboardPage /></AffiliateProtected>} />
       <Route path="/affiliate/payouts" element={<AffiliateProtected><AffiliatePayoutsPage /></AffiliateProtected>} />
       <Route path="/affiliate/referral" element={<AffiliateProtected><AffiliateReferralPage /></AffiliateProtected>} />
       <Route path="/affiliate/account" element={<AffiliateProtected><AffiliateAccountPage /></AffiliateProtected>} />

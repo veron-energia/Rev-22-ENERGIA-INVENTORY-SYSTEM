@@ -5,9 +5,10 @@ import { useAuth } from '../context/AuthContext';
 import { isOwner, isOwnerOrManager } from '../types';
 import { Modal, ReasonModal } from '../components/ui';
 import QRCodeCard, { publicAppUrl } from '../components/QRCodeCard';
-import { RefreshCw, Search, Ban, PlayCircle, Users, QrCode, ShieldCheck, Edit3, XCircle, Trash2, CheckCircle2, Unlink, Gift, PhoneCall } from 'lucide-react';
+import { RefreshCw, Search, Ban, PlayCircle, Users, QrCode, ShieldCheck, Edit3, XCircle, Trash2, CheckCircle2, Unlink, Gift, PhoneCall, Trophy } from 'lucide-react';
 import DownlineModal from '../components/referrals/DownlineModal';
 import ReferralPromotionPanel from '../components/referrals/ReferralPromotionPanel';
+import AffiliateLeaderboardPanel from '../components/AffiliateLeaderboardPanel';
 import DetailChangeRequestsPanel from '../components/DetailChangeRequestsPanel';
 import { owedSplit } from '../lib/affiliatePayoutPresentation';
 import { canSeeCustomerProfile } from '../lib/customers/customerRoles.mjs';
@@ -235,7 +236,7 @@ const AffiliatesPage: React.FC = () => {
   const [rows, setRows] = useState<DirRow[]>([]);
   // 398, Owner/Manager: the affiliates, or the referral promotion's report;
   // and one affiliate's downline with visits (453: from the staff list too).
-  const [view, setView] = useState<'affiliates' | 'promotion'>('affiliates');
+  const [view, setView] = useState<'affiliates' | 'promotion' | 'leaderboard'>('affiliates');
   const [downlineFor, setDownlineFor] = useState<{ customer_id: string; name: string } | null>(null);
   const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [rejected, setRejected] = useState<ClaimRow[]>([]);
@@ -1032,10 +1033,13 @@ const AffiliatesPage: React.FC = () => {
             onClick={() => setView('affiliates')} style={{ gap: 4 }}><Users size={14} /> Affiliates</button>
           <button type="button" role="tab" aria-selected={view === 'promotion'} className={`btn btn-sm ${view === 'promotion' ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setView('promotion')} style={{ gap: 4 }}><Gift size={14} /> Referral promotion</button>
+          <button type="button" role="tab" aria-selected={view === 'leaderboard'} className={`btn btn-sm ${view === 'leaderboard' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setView('leaderboard')} style={{ gap: 4 }}><Trophy size={14} /> Leaderboard</button>
         </div>
       )}
 
       {canManage && view === 'promotion' && <ReferralPromotionPanel isOwner={canUnlink} />}
+      {canManage && view === 'leaderboard' && <AffiliateLeaderboardPanel />}
 
       {(!canManage || view === 'affiliates') && <div style={{ position: 'relative', marginBottom: 12, maxWidth: 320 }}>
         <Search size={15} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-muted)' }} />

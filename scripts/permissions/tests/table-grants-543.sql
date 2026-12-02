@@ -26,6 +26,15 @@
 \set ON_ERROR_STOP on
 begin;
 set local lock_timeout = '10s';
+-- 550 (the leaderboards): its table is not among the relations 543 was made for either (543 reads every
+-- relation's grants), so where this file installs 543 itself (543 not in), 550's UNDO goes first of all,
+-- before 548's. With 543 in, nothing is needed: its table gives the API roles nothing (G1c).
+select to_regclass('public.affiliate_leaderboard_hidden') is not null
+       and (select defaclacl::text from pg_default_acl where defaclrole = 'postgres'::regrole and defaclnamespace = 'public'::regnamespace and defaclobjtype = 'r')
+           is distinct from '{postgres=arwdDxtm/postgres,anon=arwdm/postgres,authenticated=arwdm/postgres,service_role=arwdDxtm/postgres}' as t550_in \gset
+\if :t550_in
+\ir ../../affiliate-leaderboard/undo-550.sql
+\endif
 -- 548 (the Class page): its four tables are not among the relations 543 was made for either, so where this
 -- file installs 543 itself (543 not in), 548's UNDO goes first (it is after 547's), with its test flag. With
 -- 543 in, nothing is needed: they give a login SELECT alone.
@@ -117,6 +126,11 @@ select pg_temp.check(count(*) = 0, 'G1 no relation of public gives anon or authe
   from (select c.relname || ':' || g || ':' || p as x
           from pg_class c, unnest(array['anon', 'authenticated']) g, unnest(array['TRUNCATE', 'REFERENCES', 'TRIGGER']) p
          where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p', 'f') and has_table_privilege(g, c.oid, p)) s;
+select pg_temp.check(not has_table_privilege(g, 'public.affiliate_leaderboard_hidden', p),
+  'G1c 550''s affiliate_leaderboard_hidden: ' || g || ' has no ' || p)
+  from unnest(array['anon', 'authenticated', 'service_role']) g,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) p
+ where to_regclass('public.affiliate_leaderboard_hidden') is not null;
 create table public.t543_new (id int primary key);
 create view public.t543_view as select 1 as x;
 select pg_temp.check(not has_table_privilege(g, ('public.' || t)::regclass, p), 'G2 ' || t || ' made as postgres: ' || g || ' has no ' || p)

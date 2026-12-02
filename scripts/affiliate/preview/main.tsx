@@ -8,6 +8,7 @@ import AffiliateAccountPage from '../../../src/pages/AffiliateAccountPage';
 import AffiliateNetworkPage from '../../../src/pages/AffiliateNetworkPage';
 import AffiliateLoginPage from '../../../src/pages/AffiliateLoginPage';
 import AffiliateJoinPage from '../../../src/pages/AffiliateJoinPage';
+import AffiliateLeaderboardPage from '../../../src/pages/AffiliateLeaderboardPage';
 import DetailChangeRequestsPanel from '../../../src/components/DetailChangeRequestsPanel';
 
 // The real shell, with the real stylesheet. Resize the window (or emulate a
@@ -53,6 +54,8 @@ const account = page === 'account';
 const network = page === 'network';
 // ?page=panel: the staff panel of detail changes (493: one asked for by someone who cannot open their inbox).
 const panel = page === 'panel';
+// ?page=leaderboard: the Leaderboard page (550); ?lb= in the stub picks the viewer's case.
+const leaderboard = page === 'leaderboard';
 // ?page=login, ?page=join: Sign in and Join with their wellness panel (6 Nov 2026); their links go between the two.
 // ?signed=0: nobody signed in here. No account can be made: the stub refuses every sign-in and the sign-up function.
 const authPage = page === 'login' || page === 'join';
@@ -66,13 +69,13 @@ createRoot(document.getElementById('root')!).render(authPage ? (
     </Routes>
   </MemoryRouter>
 ) : (
-  <MemoryRouter initialEntries={[rules ? '/affiliate/rules' : account ? '/affiliate/account' : network ? '/affiliate/network' : '/affiliate/dashboard']}>
-    {rules ? <AffiliateRulesPage /> : account ? <AffiliateAccountPage /> : network ? <AffiliateNetworkPage /> : panel ? <div className="portal-content"><DetailChangeRequestsPanel /></div> : (
+  <MemoryRouter initialEntries={[rules ? '/affiliate/rules' : account ? '/affiliate/account' : network ? '/affiliate/network' : leaderboard ? '/affiliate/leaderboard' : '/affiliate/dashboard']}>
+    {rules ? <AffiliateRulesPage /> : account ? <AffiliateAccountPage /> : network ? <AffiliateNetworkPage /> : leaderboard ? <AffiliateLeaderboardPage /> : panel ? <div className="portal-content"><DetailChangeRequestsPanel /></div> : (
       <AffiliateLayout>
         <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 4 }}>Dashboard</h1>
         <p style={{ color: 'var(--text-secondary)', fontSize: 13.5 }}>Your Energia affiliate overview</p>
       </AffiliateLayout>
     )}
-    {!rules && !account && !network && !panel && <Probe />}
+    {!rules && !account && !network && !panel && !leaderboard && <Probe />}
   </MemoryRouter>
 ));
