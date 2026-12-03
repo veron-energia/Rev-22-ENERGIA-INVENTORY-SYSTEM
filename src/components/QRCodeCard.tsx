@@ -14,10 +14,13 @@ interface Props {
   title?: string;
   caption?: string;
   filename?: string;
+  /** Size in pixels of the downloaded PNG, for print (an event's website QR,
+   *  3 Dec 2026). Left out, the PNG is the 220 px code on the screen, as before. */
+  downloadWidth?: number;
 }
 
 // Renders a QR for `url` with Copy / Download PNG / Share controls.
-const QRCodeCard: React.FC<Props> = ({ url, title, caption, filename }) => {
+const QRCodeCard: React.FC<Props> = ({ url, title, caption, filename, downloadWidth }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [copied, setCopied] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -33,10 +36,15 @@ const QRCodeCard: React.FC<Props> = ({ url, title, caption, filename }) => {
     catch { /* clipboard blocked */ }
   };
 
-  const download = () => {
-    const c = canvasRef.current; if (!c) return;
+  const download = async () => {
+    let href: string | null = null;
+    if (downloadWidth) {
+      try { href = await QRCode.toDataURL(url, { width: downloadWidth, margin: 2, errorCorrectionLevel: 'M' }); }
+      catch { href = null; }
+    }
+    if (!href) { const c = canvasRef.current; if (!c) return; href = c.toDataURL('image/png'); }
     const a = document.createElement('a');
-    a.href = c.toDataURL('image/png');
+    a.href = href;
     a.download = (filename || 'energia-qr') + '.png';
     a.click();
   };

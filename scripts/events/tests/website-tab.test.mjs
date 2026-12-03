@@ -110,6 +110,13 @@ const built = await build({
     b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
     b.onResolve({ filter: /(^|\/)context\/AuthContext$/ }, () => ({ path: 'auth', namespace: 'stub' }));
     b.onResolve({ filter: /^xlsx$/ }, () => ({ path: 'xlsx', namespace: 'stub' }));
+    // jsdom has no canvas: the QR library records what it was asked to draw.
+    b.onResolve({ filter: /^qrcode$/ }, () => ({ path: 'qrcode', namespace: 'stub' }));
+    b.onLoad({ filter: /^qrcode$/, namespace: 'stub' }, () => ({ loader: 'js', contents: `
+      export default {
+        toCanvas: async (canvas, url, opts) => { (globalThis.__qr ||= []).push({ kind: 'canvas', url, width: opts && opts.width }); },
+        toDataURL: async (url, opts) => { (globalThis.__qr ||= []).push({ kind: 'png', url, width: opts && opts.width }); return 'data:image/png;base64,UVI='; },
+      };` }));
     b.onResolve({ filter: /\?raw$/ }, a => ({ path: join(a.resolveDir, a.path.replace(/\?raw$/, '')), namespace: 'raw' }));
     b.onLoad({ filter: /.*/, namespace: 'raw' }, a => ({ loader: 'text', contents: readFileSync(a.path, 'utf8') }));
     b.onLoad({ filter: /^supabase$/, namespace: 'stub' }, () => ({ loader: 'js',
@@ -396,6 +403,46 @@ test('guests: VIP badge, VIP waiting, To match and Website badges merged by gues
   assert.ok(row('g-vip-free'), 'and shown with the cancelled ones');
   assert.ok(!button('Restore', row('g-vip-free')), 'but it cannot be restored by hand');
   assert.ok(text().includes('1 VIP'), 'the count line counts the VIPs');
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+// ── The event's website and its QR (the owner, 3 Dec 2026) ───────────────────
+test('header: the connected website shows as a link, with a QR code to copy or download at print size', async () => {
+  globalThis.__qr = [];
+  await mount();
+  const line = document.querySelector('[data-event-site]');
+  assert.ok(line, 'the header has the website line');
+  const link = line.querySelector('a');
+  assert.equal(link.getAttribute('href'), SITE, 'the address the Sync URL gives (site_url)');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.match(link.getAttribute('rel'), /noopener/);
+  assert.equal(link.textContent.trim(), 'healthtalk.example.com', 'shown without https://');
+  await click(button('QR code', line));
+  const m = modal();
+  assert.ok(m && m.textContent.includes('Event website'), 'the QR opens in a window');
+  assert.ok(m.textContent.includes(SITE), 'with the address under the code');
+  assert.deepEqual(globalThis.__qr.filter(q => q.kind === 'canvas').map(q => q.url), [SITE], 'the code drawn is the website');
+  const saved = [];
+  const realClick = dom.window.HTMLAnchorElement.prototype.click;
+  dom.window.HTMLAnchorElement.prototype.click = function () { saved.push({ name: this.download, href: this.href }); };
+  try { await click(buttons(m).find(b => b.textContent.includes('PNG'))); }
+  finally { dom.window.HTMLAnchorElement.prototype.click = realClick; }
+  assert.deepEqual(globalThis.__qr.filter(q => q.kind === 'png'), [{ kind: 'png', url: SITE, width: 1024 }], 'the PNG is drawn at print size');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].name, 'test-health-seminar-website-qr.png', 'named after the event');
+  await click(buttons(m).find(b => b.textContent.includes('Copy Link')));
+  assert.deepEqual(clipboard, [SITE], 'Copy Link copies the website');
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('header: no website line when the event has no Sync URL, or its website details cannot be read', async () => {
+  await mount({ setup: b => { b.handlers.event_web_guest_extras = () => {
+    const x = makeFixture().extras;
+    return { ...x, settings: { ...x.settings, site_url: null } };
+  }; } });
+  assert.equal(document.querySelector('[data-event-site]'), null, 'no Sync URL: no line');
+  await mount({ setup: b => { b.handlers.event_web_guest_extras = () => ({ __error: 'Could not find the function public.event_web_guest_extras', __code: 'PGRST202' }); } });
+  assert.equal(document.querySelector('[data-event-site]'), null, 'no website details: no line');
   assert.deepEqual(globalThis.__renderErrors, []);
 });
 

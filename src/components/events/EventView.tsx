@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, CalendarDays, ClipboardCheck, ClipboardList, Clock, Globe, MonitorSmartphone, Pencil, Receipt, RefreshCw, Store, Ticket,
+  ArrowLeft, CalendarDays, ClipboardCheck, ClipboardList, Clock, Globe, MonitorSmartphone, Pencil, QrCode, Receipt, RefreshCw, Store, Ticket,
   Trash2, Users,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { isManagerOrAbove } from '../../types';
-import { ReasonModal } from '../ui';
+import { Modal, ReasonModal } from '../ui';
+import QRCodeCard from '../QRCodeCard';
 import { GuestsTab } from './GuestsTab';
 import { CheckInPanel } from './CheckInPanel';
 import { SalesTab } from './SalesTab';
@@ -59,6 +60,7 @@ export const EventView: React.FC<{
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'warning' | 'info'; text: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [siteQr, setSiteQr] = useState(false);
   // 436: what the event's own website adds to each guest (VIP, To match,
   // gift, referral, VIP link). An event without a website, or a database
   // without 436, has none: the lists show as before. A read that fails (a
@@ -162,6 +164,14 @@ export const EventView: React.FC<{
   const showsPlanning = planningState !== 'none'
     && (!!extras?.settings || Object.keys(planning?.guests ?? {}).length > 0);
   const status = eventStatus(event, today);
+  // 3 Dec 2026 (the owner): the website this event is connected to, and its QR.
+  // site_url is the Website tab's Sync URL address (event_web_settings_get), the
+  // same site the VIP links use, so it follows the connection by itself.
+  const siteUrl = (() => {
+    const u = extras?.settings?.site_url?.trim();
+    return u && /^https?:\/\/\S+$/i.test(u) ? u : null;
+  })();
+  const siteFile = `${event.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'event'}-website-qr`;
 
   const onGuestSaved = async (r: GuestSaved) => {
     const done = `${r.name} is ${r.action ?? 'saved'}.`;
@@ -215,6 +225,19 @@ export const EventView: React.FC<{
           <div className="events-line"><Clock size={14} /><span>Daily {fmtHours(event.daily_start, event.daily_end)}</span></div>
         )}
         <div className="events-line"><Store size={14} /><span>{event.stores.map(s => s.name).join(', ') || 'No store'}</span></div>
+        {siteUrl && (
+          <div className="events-line" data-event-site>
+            <Globe size={14} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+              <a href={siteUrl} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}>
+                {siteUrl.replace(/^https?:\/\//i, '')}
+              </a>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSiteQr(true)} style={{ gap: 4 }}>
+                <QrCode size={13} /> QR code
+              </button>
+            </span>
+          </div>
+        )}
         <div className="events-line">
           <Ticket size={14} />
           <div className="events-chips">
@@ -308,6 +331,13 @@ export const EventView: React.FC<{
         <ReasonModal title={`Delete ${event.name}`} label="Why is it being deleted?" confirmLabel="Delete event"
           placeholder="e.g. Set up by mistake"
           onClose={() => setDeleting(false)} onSubmitAsync={remove} />
+      )}
+      {siteQr && siteUrl && (
+        <Modal title="Event website" onClose={() => setSiteQr(false)} maxWidth={420}>
+          <QRCodeCard url={siteUrl} title={event.name}
+            caption="Scan to open the event's website. The PNG is print size."
+            filename={siteFile} downloadWidth={1024} />
+        </Modal>
       )}
     </div>
   );
