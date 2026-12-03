@@ -42,6 +42,13 @@
 --   psql -X -v ON_ERROR_STOP=1 -f scripts/event-website/tests/vip-link-request-554.sql
 \set ON_ERROR_STOP on
 begin;
+-- 555 (a repeated registration gets no VIP link): where it is in, its UNDO goes first of all (this file
+-- checks event_web_register's answers or md5s as they were before 555, or the function fingerprint).
+select coalesce((select pg_get_functiondef(p.oid) like '%-- 555 (L24; the owner, 4 Dec 2026)%' from pg_proc p
+                  where p.oid = to_regprocedure('public.event_web_register(uuid,jsonb)')), false) as t555_in \gset
+\if :t555_in
+\ir ../../event-website/undo-555.sql
+\endif
 set local lock_timeout = '10s';
 set local statement_timeout = '600s';
 create temp table failed(n serial, msg text);

@@ -505,17 +505,18 @@ export interface ReferralInfoAnswer extends Answered {
 
 export interface RegisteredPerson {
   position: number;
-  /** null when already_registered under ANOTHER email (see already_registered). */
+  /** null whenever already_registered is true (see already_registered). */
   person_id: string | null;
-  /** null when already_registered under another email: send no VIP link and keep no token for this person. */
+  /** null whenever already_registered is true: send no VIP link and keep no token for this person. */
   upgrade_token: string | null;
-  /** The person's days now (a repeat registration adds days, never removes them); null as person_id. */
+  /** The days asked for, for a new person; null as person_id. */
   days: IsoDate[] | null;
   /**
-   * This phone and name (same words) were already registered for the event: no second record was made. With the
-   * email they registered with, their own details come back (and new days are added while they are on the list); with
-   * any other email everything else is null: tell them they are already registered and to check the confirmation email
-   * they had (anyone could type someone's phone and name).
+   * This phone and name (same words) were already registered for the event: no second record was made, and everything
+   * else is null for EVERY repeated registration, whatever email was typed (4 Dec 2026; anyone could type someone's
+   * phone, name and email). With the email they registered with, the days asked for are still added while they are on
+   * the list. Tell them they are already registered, and that their own VIP link is emailed to the email they
+   * registered with from "Already registered? Get your VIP link" (vip_link_request); WhatsApp us for help.
    */
   already_registered: boolean;
   /** null as person_id. */

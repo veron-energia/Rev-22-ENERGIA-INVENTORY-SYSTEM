@@ -50,6 +50,13 @@
 -- already installed). Every check runs, then the file fails if any did.
 \set ON_ERROR_STOP on
 begin;
+-- 555 (a repeated registration gets no VIP link): where it is in, its UNDO goes first of all (this file
+-- checks event_web_register's answers or md5s as they were before 555, or the function fingerprint).
+select coalesce((select pg_get_functiondef(p.oid) like '%-- 555 (L24; the owner, 4 Dec 2026)%' from pg_proc p
+                  where p.oid = to_regprocedure('public.event_web_register(uuid,jsonb)')), false) as t555_in \gset
+\if :t555_in
+\ir ../../event-website/undo-555.sql
+\endif
 -- 546 (security audit of 17 Nov 2026, L15): where it is in, its UNDO goes first, as this file pins
 -- md5s of functions it changes (only their search path); this run only, rolled back with the rest.
 select coalesce('search_path=public, pg_temp' = any (proconfig), false) as t546_in

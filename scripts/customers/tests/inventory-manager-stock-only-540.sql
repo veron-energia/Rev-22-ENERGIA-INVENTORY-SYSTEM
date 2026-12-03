@@ -53,6 +53,13 @@
 --   psql -X -v ON_ERROR_STOP=1 -f scripts/customers/tests/inventory-manager-stock-only-540.sql
 \set ON_ERROR_STOP on
 begin;
+-- 555 (a repeated registration gets no VIP link): where it is in, its UNDO goes first of all, before
+-- 554's (it changes event_web_register, and an older UNDO may check the function fingerprint).
+select coalesce((select pg_get_functiondef(p.oid) like '%-- 555 (L24; the owner, 4 Dec 2026)%' from pg_proc p
+                  where p.oid = to_regprocedure('public.event_web_register(uuid,jsonb)')), false) as t555_in \gset
+\if :t555_in
+\ir ../../event-website/undo-555.sql
+\endif
 -- 554 ("Already registered? Get VIP"): where it is in, its UNDO goes first of all, before 553's
 -- (it adds a function, and an older UNDO may check the function fingerprint).
 select to_regprocedure('public.event_web_vip_link_request(text,uuid,jsonb)') is not null as t554_in \gset
