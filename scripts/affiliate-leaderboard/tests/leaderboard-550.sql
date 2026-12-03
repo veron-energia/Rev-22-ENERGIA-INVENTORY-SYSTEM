@@ -60,6 +60,13 @@
 --   psql -X -v ON_ERROR_STOP=1 -f scripts/affiliate-leaderboard/tests/leaderboard-550.sql
 \set ON_ERROR_STOP on
 begin;
+-- 552 (the Owner's repair keeps rates; the leaderboards need a proven login): where it is in, its
+-- UNDO goes first of all, before 551's and 550's (they check that the functions they changed are theirs).
+select coalesce((select md5(pg_get_functiondef(p.oid)) from pg_proc p
+                  where p.oid = to_regprocedure('public.affiliate_leaderboard_rows(text,uuid)')), '') = '761bbe811ba7599ceb96f18ee324ac19' as t552_in \gset
+\if :t552_in
+\ir ../../commissions/undo-552.sql
+\endif
 set local lock_timeout = '10s';
 set local statement_timeout = '300s';
 create temp table failed(n serial, msg text);

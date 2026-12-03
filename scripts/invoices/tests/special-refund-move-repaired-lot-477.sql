@@ -142,6 +142,13 @@ begin;
 -- first (this run only, rolled back with everything here).
 select to_regprocedure('public.inventory_manager_guard(text)') is not null as t540_in \gset
 \if :t540_in
+-- 552 (the Owner's repair keeps rates; the leaderboards need a proven login): where it is in, its
+-- UNDO goes first of all, before 551's and 550's (they check that the functions they changed are theirs).
+select coalesce((select md5(pg_get_functiondef(p.oid)) from pg_proc p
+                  where p.oid = to_regprocedure('public.affiliate_leaderboard_rows(text,uuid)')), '') = '761bbe811ba7599ceb96f18ee324ac19' as t552_in \gset
+\if :t552_in
+\ir ../../commissions/undo-552.sql
+\endif
 -- 551 (No commission for affiliates): where it is in, its UNDO goes first of all, before 550's (548's
 -- UNDO checks that the functions after it are production's after 549).
 select to_regprocedure('public.product_affiliate_commission_kind(public.product_type,boolean)') is not null as t551_in \gset
