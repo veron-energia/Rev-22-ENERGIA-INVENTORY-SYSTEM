@@ -329,3 +329,135 @@ Deno.test('the key check logs no key and no hash', async () => {
   assert(log.includes('event_website.bad_key'));
   assert(log.includes('"step":"key_check"'));
 });
+
+// ═════ 554: "Already registered? Get VIP" (vip_link_request), the owner, 3 Dec 2026 ═════
+const DELIVER = {
+  id: '5e4d3c2b-1a09-4f8e-9d7c-6b5a49382716', to: 'Ada.Stored@example.com', site_url: 'https://seminar.example.com',
+  event_title: 'Healthy Wealthy Christmas', tokens: [TOKEN_1, TOKEN_2],
+};
+const matched = (test = false) => ({ data: { ok: true, test, status: 'received', deliver: DELIVER }, error: null });
+const unmatched = (test = false) => ({ data: { ok: true, test, status: 'received' }, error: null });
+function vipRun(client: RpcClient, opts: { background?: boolean } = {}) {
+  const tasks: Promise<unknown>[] = [];
+  const sent: { admin: RpcClient; deliver: unknown }[] = [];
+  const deps = {
+    loadConfig: () => config, makeClient: () => client, now: () => NOW_MS,
+    sendVipLink: (admin: RpcClient, deliver: unknown) => { sent.push({ admin, deliver }); return Promise.resolve('accepted'); },
+    ...(opts.background === false ? {} : { background: (t: Promise<unknown>) => { tasks.push(t); } }),
+  };
+  return { tasks, sent, go: (req: Request) => handleRequest(req, deps) };
+}
+const LITERAL = '{"ok":true,"test":false,"status":"received"}';
+
+Deno.test('vip_link_request goes to event_web_vip_link_request (never event_web_call) with the key hash, the request id and the rebuilt body', async () => {
+  const { calls, client } = fakeClient(() => unmatched());
+  const m = messages();
+  const response = await vipRun(client).go(request(m.vip_link_request));
+  assertEquals(response.status, 200);
+  assertEquals(calls, [
+    { fn: 'event_web_key_check', args: { p_key_hash: await sha256Hex(LIVE_KEY) } },
+    { fn: 'event_web_vip_link_request', args: { p_key_hash: await sha256Hex(LIVE_KEY), p_request_id: REQUEST_ID, p_body: m.vip_link_request } }]);
+  // And no other message ever reaches the new function.
+  for (const [type, body] of Object.entries(m)) {
+    if (type === 'vip_link_request') continue;
+    const other = fakeClient();
+    await run(request(body), other.client);
+    assertEquals(other.calls.some((c) => c.fn === 'event_web_vip_link_request'), false, type);
+  }
+});
+
+Deno.test('vip_link_request: a match and no match answer the same bytes, a literal: never the deliver part, a token or an email', async () => {
+  const yes = await vipRun(fakeClient(() => matched()).client).go(request(messages().vip_link_request));
+  const no = await vipRun(fakeClient(() => unmatched()).client).go(request(messages().vip_link_request));
+  const a = await yes.text();
+  const b = await no.text();
+  assertEquals([yes.status, no.status], [200, 200]);
+  assertEquals(a, LITERAL);
+  assertEquals(b, LITERAL);
+  assertEquals([...yes.headers.entries()], [...no.headers.entries()]);
+  // Anything else the database might add is never passed on either.
+  const odd = await vipRun(fakeClient(() => ({ data: { ok: true, test: false, status: 'queued', outcome: 'no_match', person_ids: ['x'] }, error: null })).client)
+    .go(request(messages().vip_link_request));
+  assertEquals(await odd.text(), LITERAL);
+  const test = await vipRun(fakeClient(() => matched(true)).client).go(request(messages().vip_link_request));
+  assertEquals(await test.text(), '{"ok":true,"test":true,"status":"received"}');
+});
+
+Deno.test('vip_link_request: deliver -> exactly one background task with the admin client and that part; none without it', async () => {
+  const { client } = fakeClient(() => matched());
+  const v = vipRun(client);
+  await v.go(request(messages().vip_link_request));
+  assertEquals(v.tasks.length, 1);
+  await Promise.all(v.tasks);
+  assertEquals(v.sent.length, 1);
+  assertEquals(v.sent[0].deliver, DELIVER);
+  assert(v.sent[0].admin === client);
+  const none = vipRun(fakeClient(() => unmatched()).client);
+  await none.go(request(messages().vip_link_request));
+  assertEquals([none.tasks.length, none.sent.length], [0, 0]);
+});
+
+Deno.test('vip_link_request: without a background runner the email is sent before answering; a sender that throws still answers 200', async () => {
+  const v = vipRun(fakeClient(() => matched()).client, { background: false });
+  const response = await v.go(request(messages().vip_link_request));
+  assertEquals([response.status, v.sent.length], [200, 1]);
+  const throwing = await handleRequest(request(messages().vip_link_request), {
+    loadConfig: () => config, makeClient: () => fakeClient(() => matched()).client, now: () => NOW_MS,
+    sendVipLink: () => { throw new Error('boom ada@example.com'); },
+  });
+  assertEquals([throwing.status, await throwing.text()], [200, LITERAL]);
+});
+
+Deno.test('vip_link_request is a write: no request id (or a malformed one) is refused before the database', async () => {
+  for (const rid of [null, 'not-a-uuid']) {
+    const { calls, client } = fakeClient(() => matched());
+    const v = vipRun(client);
+    const response = await v.go(request(messages().vip_link_request, { requestId: rid }));
+    assertEquals([response.status, await response.json()], [400, { ok: false, error: 'invalid_request', field: 'x-energia-request-id' }]);
+    assertEquals(calls.some((c) => c.fn === 'event_web_vip_link_request'), false);
+    assertEquals(v.sent.length, 0);
+  }
+});
+
+Deno.test("vip_link_request: the database's refusals and errors map as every message's (429 with Retry-After, 503, class 22 -> 400)", async () => {
+  for (const [error, extra] of [['bad_key', {}], ['wrong_event', {}], ['too_many_requests', { retry_after_seconds: 480 }],
+    ['invalid_request', { field: 'request.phone' }]] as [string, Record<string, unknown>][]) {
+    const v = vipRun(fakeClient(() => ({ data: { ok: false, error, ...extra }, error: null })).client);
+    const response = await v.go(request(messages().vip_link_request));
+    assertEquals(response.status, ERRORS[error as keyof typeof ERRORS].http, error);
+    assertEquals(await response.json(), { ok: false, error, ...extra });
+    if (error === 'too_many_requests') assertEquals(response.headers.get('Retry-After'), '480');
+    assertEquals(v.sent.length, 0);
+  }
+  const salt = vipRun(fakeClient(() => ({ data: null, error: { code: 'P0001', message: '554: the salt (public.event_vip_link_salt) is missing' } })).client);
+  const r503 = await salt.go(request(messages().vip_link_request));
+  assertEquals([r503.status, await r503.json()], [503, { ok: false, error: 'retry' }]);
+  const c22 = vipRun(fakeClient(() => ({ data: null, error: { code: '22023', message: 'ada@example.com' } })).client);
+  const r400 = await c22.go(request(messages().vip_link_request));
+  assertEquals([r400.status, await r400.json()], [400, { ok: false, error: 'invalid_request', field: 'body' }]);
+  for (const data of ['nonsense', { ok: 'yes' }, { ok: false, error: 'something_new' }]) {
+    const v = vipRun(fakeClient(() => ({ data, error: null })).client);
+    assertEquals((await v.go(request(messages().vip_link_request))).status, 503);
+  }
+  const thrown: RpcClient = { rpc(fn) { return fn === 'event_web_key_check' ? Promise.resolve(KEY_OK) : Promise.reject(new Error('down')); } };
+  assertEquals((await vipRun(thrown).go(request(messages().vip_link_request))).status, 503);
+});
+
+Deno.test('vip_link_request: no log line holds the phone, the email, the stored email, a token or a site link', async () => {
+  const m = messages();
+  const log = await logsOf(async () => {
+    const v = vipRun(fakeClient(() => matched()).client);
+    await v.go(request(m.vip_link_request));
+    await Promise.all(v.tasks);
+    await vipRun(fakeClient(() => unmatched()).client).go(request(m.vip_link_request));
+    await vipRun(fakeClient(() => ({ data: null, error: { code: '22023', message: 'ada@example.com +61491570737' } })).client)
+      .go(request(m.vip_link_request));
+    await vipRun(fakeClient(() => matched()).client).go(request({ ...m.vip_link_request, request: { ...m.vip_link_request.request, email: 'bad' } }));
+  });
+  for (const secret of ['+61491570737', '61491570737', 'ada@example.com', 'Ada.Stored', TOKEN_1, TOKEN_2, '/vip/', LIVE_KEY]) {
+    assertFalse(log.includes(secret), `logged ${secret}`);
+  }
+  assert(log.includes('"type":"vip_link_request"'));
+  assert(log.includes('"status":"received"'));
+  assert(log.includes('"field":"request.email"'));
+});

@@ -26,6 +26,15 @@
 \set ON_ERROR_STOP on
 begin;
 set local lock_timeout = '10s';
+-- 554 ("Already registered? Get VIP"): its two tables are not among the relations 543 was made for, so
+-- where this file installs 543 itself (543 not in), 554's UNDO goes first of all, before 550's. With 543 in,
+-- nothing is needed: its tables give the API roles nothing (G1d).
+select to_regclass('public.event_vip_link_requests') is not null
+       and (select defaclacl::text from pg_default_acl where defaclrole = 'postgres'::regrole and defaclnamespace = 'public'::regnamespace and defaclobjtype = 'r')
+           is distinct from '{postgres=arwdDxtm/postgres,anon=arwdm/postgres,authenticated=arwdm/postgres,service_role=arwdDxtm/postgres}' as t554_in \gset
+\if :t554_in
+\ir ../../event-website/undo-554.sql
+\endif
 -- 550 (the leaderboards): its table is not among the relations 543 was made for either (543 reads every
 -- relation's grants), so where this file installs 543 itself (543 not in), 550's UNDO goes first of all,
 -- before 548's. With 543 in, nothing is needed: its table gives the API roles nothing (G1c).
@@ -131,6 +140,11 @@ select pg_temp.check(not has_table_privilege(g, 'public.affiliate_leaderboard_hi
   from unnest(array['anon', 'authenticated', 'service_role']) g,
        unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) p
  where to_regclass('public.affiliate_leaderboard_hidden') is not null;
+select pg_temp.check(not has_table_privilege(g, ('public.' || t)::regclass, p),
+  'G1d 554''s ' || t || ': ' || g || ' has no ' || p)
+  from unnest(array['event_vip_link_requests', 'event_vip_link_salt']) t, unnest(array['anon', 'authenticated', 'service_role']) g,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']) p
+ where to_regclass('public.event_vip_link_requests') is not null;
 create table public.t543_new (id int primary key);
 create view public.t543_view as select 1 as x;
 select pg_temp.check(not has_table_privilege(g, ('public.' || t)::regclass, p), 'G2 ' || t || ' made as postgres: ' || g || ' has no ' || p)

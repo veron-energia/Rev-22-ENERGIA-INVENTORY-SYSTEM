@@ -20,7 +20,7 @@ Deno.test("the edge function's contract.ts and the Event page's copy are the rec
 
 Deno.test("the contract's message lists and errors hang together", () => {
   assertEquals(CONTRACT_VERSION, 1);
-  assertEquals([...WRITE_TYPES, ...READ_TYPES].length, 10);
+  assertEquals([...WRITE_TYPES, ...READ_TYPES].length, 11);
   for (const t of WRITE_TYPES) assertEquals(isWriteType(t), true);
   for (const t of READ_TYPES) assertEquals(isWriteType(t), false);
   // A passing fault (503) is tried again at once; too many requests (429) after its retry_after_seconds.

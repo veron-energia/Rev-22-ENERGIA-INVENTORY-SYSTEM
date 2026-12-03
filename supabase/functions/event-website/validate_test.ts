@@ -155,3 +155,35 @@ Deno.test('times need a zone and a real day; tokens are 1..10 and distinct; amou
   refund.refund.livemode = 'true';
   assertEquals(refused(refund), { ok: false, field: 'refund.livemode' });
 });
+
+// 554 ("Already registered? Get VIP", 3 Dec 2026).
+Deno.test('vip_link_request: the shape the website sends passes, trimmed; its whitelist; each field refused by its path, never its value', () => {
+  const m = messages();
+  const ok = validateRequest({ ...clone(m.vip_link_request),
+    request: { ...m.vip_link_request.request, phone: ' +61491570737 ', email: ' ada@example.com ' } });
+  assertEquals(ok, { ok: true, value: m.vip_link_request });
+  const cases: [(b: Any) => void, string][] = [
+    [(b) => { b.extra = 1; }, 'extra'],
+    [(b) => { b.request.name = 'Ada'; }, 'request.name'],
+    [(b) => { delete b.request.submitted_at; }, 'request.submitted_at'],
+    [(b) => { delete b.request.phone; }, 'request.phone'],
+    [(b) => { delete b.request; }, 'request'],
+    [(b) => { b.request = []; }, 'request'],
+    [(b) => { b.request.phone = 'call Ada on 9123'; }, 'request.phone'],
+    [(b) => { b.request.phone = '+61491570737'.repeat(2); }, 'request.phone'],
+    [(b) => { b.request.phone = 61491570737; }, 'request.phone'],
+    [(b) => { b.request.email = 'ada.example.com'; }, 'request.email'],
+    [(b) => { b.request.email = 'a'.repeat(250) + '@example.com'; }, 'request.email'],
+    [(b) => { b.request.submitted_at = '2026-11-01 10:00'; }, 'request.submitted_at'],
+    [(b) => { b.request.submitted_at = '2026-02-30T10:00:00Z'; }, 'request.submitted_at'],
+    [(b) => { b.event = 'lower-case'; }, 'event'],
+    [(b) => { b.code = 'ABCD1234'; }, 'code'],
+  ];
+  for (const [change, field] of cases) {
+    const b: Any = clone(m.vip_link_request);
+    change(b);
+    const r = refused(b);
+    assertEquals(r, { ok: false, field }, field);
+    assertEquals(JSON.stringify(r).includes('Ada') || JSON.stringify(r).includes('example.com'), false);
+  }
+});

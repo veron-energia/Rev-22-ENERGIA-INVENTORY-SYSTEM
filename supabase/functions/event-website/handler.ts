@@ -26,6 +26,13 @@
 // Logs: the type, the event code, the request id, the business id, the outcome
 // and how long it took. Never a name, phone, email, upgrade token, key or body.
 //
+// 554 ("Already registered? Get VIP", the owner, 3 Dec 2026): vip_link_request
+// goes to its own function, event_web_vip_link_request (never event_web_call),
+// whose answer may carry a `deliver` part (the stored email and the tokens).
+// The website gets a LITERAL { ok: true, test, status: 'received' }, never the
+// database's answer; the email is sent after the answer (deps.background,
+// EdgeRuntime.waitUntil in index.ts) by deps.sendVipLink (vipLink.ts).
+//
 // Kept free of the Supabase SDK so the tests run offline; index.ts supplies the
 // real client.
 
@@ -52,6 +59,10 @@ export interface EventWebsiteDeps {
   makeClient: (config: EventWebsiteConfig) => RpcClient;
   /** Milliseconds since the epoch. A seam for the freshness window. */
   now?: () => number;
+  /** 554: runs a task after the answer is sent (EdgeRuntime.waitUntil). Without it the task is awaited before answering. */
+  background?: (task: Promise<unknown>) => void;
+  /** 554: sends one VIP link email from the database's `deliver` part (vipLink.ts's sendVipLink). Never throws. */
+  sendVipLink?: (admin: RpcClient, deliver: unknown) => Promise<unknown>;
 }
 
 function reply(body: Record<string, unknown>, status: number, extra: Record<string, string> = {}): Response {
@@ -153,15 +164,18 @@ export async function handleRequest(req: Request, deps: EventWebsiteDeps): Promi
   const write = isWriteType(type);
   if (write && requestId === null) return fail('invalid_request', { field: HEADER_REQUEST_ID });
   const about = { type, event: request.event, request_id: write ? requestId : null, ...aboutOf(request) };
+  const vipLink = type === 'vip_link_request';
 
   let data: unknown;
   try {
-    const answer = await admin.rpc('event_web_call', {
-      p_key_hash: keyHash,
-      p_request_id: write ? requestId : null,
-      p_type: type,
-      p_body: request,
-    });
+    const answer = vipLink
+      ? await admin.rpc('event_web_vip_link_request', { p_key_hash: keyHash, p_request_id: requestId, p_body: request })
+      : await admin.rpc('event_web_call', {
+        p_key_hash: keyHash,
+        p_request_id: write ? requestId : null,
+        p_type: type,
+        p_body: request,
+      });
     if (answer.error) {
       // The code only. A Postgres message can quote the row it refused.
       const code = safeCode(answer.error.code);
@@ -193,6 +207,19 @@ export async function handleRequest(req: Request, deps: EventWebsiteDeps): Promi
       ...(typeof data.field === 'string' ? { field: data.field } : {}),
       ...(typeof data.retry_after_seconds === 'number' ? { retry_after_seconds: data.retry_after_seconds } : {}),
     });
+  }
+  if (vipLink) {
+    // 554: the answer is a literal; nothing of the database's answer (the deliver part: the stored
+    // email, the tokens) reaches the website, and nothing says whether an email goes out.
+    const deliver = data.deliver;
+    if (deliver !== undefined && deliver !== null) {
+      const send = deps.sendVipLink;
+      const task = send ? Promise.resolve().then(() => send(admin, deliver)).catch(() => undefined) : Promise.resolve();
+      if (!send) logEvent('event_website.vip_link_delivery', { request: null, outcome: 'failed', reason: 'not_wired' });
+      if (deps.background) deps.background(task); else await task;
+    }
+    logEvent('event_website.done', { ...about, status: 'received', ms: now() - started });
+    return reply({ ok: true, test: data.test === true, status: 'received' }, 200);
   }
   logEvent('event_website.done', { ...about, status: typeof data.status === 'string' ? data.status : null, ms: now() - started });
   return reply(data, 200);

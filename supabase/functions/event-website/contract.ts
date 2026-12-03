@@ -1,5 +1,5 @@
 /**
- * EVENT WEBSITE CONTRACT (v1, 20 Oct 2026; planning answers 21 Oct 2026)
+ * EVENT WEBSITE CONTRACT (v1, 20 Oct 2026; planning answers 21 Oct 2026; VIP link by email 3 Dec 2026)
  *
  * The single source of truth between an event website (first: the Free Two Day
  * Health Seminar site, healthtalk-rev22energia.vercel.app) and the Energia app
@@ -411,6 +411,25 @@ export interface PlanningAnswersRequest {
   };
 }
 
+/**
+ * WRITE. "Already registered? Get VIP" (3 Dec 2026): someone typed the phone and the email they registered with. When
+ * both are those of people registered for this event who can become VIP now, the APP emails each one's own VIP link
+ * (<site>/vip/<token>) to the email they REGISTERED with (never to the one typed). The answer is the same whatever was
+ * typed: it never says whether anyone matched, whether an email went out or whether a limit was reached, and it never
+ * carries a token. The website must answer its visitor without waiting for this call (section 6, VIP LINK BY EMAIL).
+ */
+export interface VipLinkRequest {
+  type: 'vip_link_request';
+  event: string;
+  request: {
+    /** As the website normalised it (E.164). The app reads it with its own phone policy too. */
+    phone: string;
+    email: string;
+    /** When the button was pressed (to the second): each press is its own request. The app keeps nothing of it. */
+    submitted_at: IsoTime;
+  };
+}
+
 export type EventWebsiteRequest =
   | EventInfoRequest
   | ReferralInfoRequest
@@ -421,12 +440,13 @@ export type EventWebsiteRequest =
   | VipTransferRequest
   | VipRefundRequest
   | SyncRequest
-  | PlanningAnswersRequest;
+  | PlanningAnswersRequest
+  | VipLinkRequest;
 
 export type MessageType = EventWebsiteRequest['type'];
 
 /** These need HEADER_REQUEST_ID; the app answers a repeat of the same request id + body with its first answer. */
-export const WRITE_TYPES = ['register', 'vip_checkout', 'vip_paid', 'vip_transfer', 'vip_refund', 'planning_answers'] as const;
+export const WRITE_TYPES = ['register', 'vip_checkout', 'vip_paid', 'vip_transfer', 'vip_refund', 'planning_answers', 'vip_link_request'] as const;
 export const READ_TYPES = ['event_info', 'referral_info', 'person', 'sync'] as const;
 export const isWriteType = (t: MessageType): boolean => (WRITE_TYPES as readonly string[]).includes(t);
 
@@ -692,6 +712,11 @@ export type SyncAnswer =
       vip_orders: SyncVipOrder[];
     });
 
+/** vip_link_request: always this, whatever was typed and whatever came of it (section 6, VIP LINK BY EMAIL). */
+export interface VipLinkRequestAnswer extends Answered {
+  status: 'received';
+}
+
 export type AnswerFor<T extends MessageType> = T extends 'event_info'
   ? EventInfoAnswer
   : T extends 'referral_info'
@@ -710,7 +735,9 @@ export type AnswerFor<T extends MessageType> = T extends 'event_info'
                 ? VipRefundAnswer
                 : T extends 'planning_answers'
                   ? PlanningAnswersAnswer
-                  : SyncAnswer;
+                  : T extends 'vip_link_request'
+                    ? VipLinkRequestAnswer
+                    : SyncAnswer;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. Errors
@@ -737,8 +764,8 @@ export const ERRORS = {
   unsupported_media_type: { http: 415, retry: false },
   /**
    * Too many requests of one budget from this key in 10 minutes: sign-ups, checkouts and transfers 120; HitPay's
-   * vip_paid and vip_refund notices 600; planning_answers 300. Each budget is its own, so sign-ups never block a
-   * payment and answers never block either. `retry_after_seconds` (and the Retry-After header) says when: try again
+   * vip_paid and vip_refund notices 600; planning_answers 300; vip_link_request 60. Each budget is its own, so sign-ups
+   * never block a payment and answers never block either. `retry_after_seconds` (and the Retry-After header) says when: try again
    * then (a webhook answers HitPay with a 5xx so it delivers again; a form asks the person to try again in a few
    * minutes).
    */
@@ -815,6 +842,27 @@ export interface ErrorAnswer {
 //    (website people only).
 //  * Test key: each person 'test' with what would be kept; nothing is kept or audited (keep sending the version you
 //    had). Staff edits on the Event page are audited (who, when, the old answers); website saves as the website.
+//
+// VIP LINK BY EMAIL (3 Dec 2026)
+//  * vip_link_request always answers { ok: true, test, status: 'received' } (or an error that never depends on what was
+//    typed: bad_key, wrong_event, invalid_request with a field path, too_many_requests, retry). It never says whether
+//    the phone and email matched anyone, whether an email went out, or whether a limit was reached.
+//  * The app emails the VIP links only when the phone AND the email are those of people registered for this event
+//    (phone read by the app's phone policy; email compared as sign-up compares it: case-insensitive, a Gmail address
+//    without its dots and +tag), whose VIP state is 'none' and whose own VIP page offers VIP now (person.can_upgrade);
+//    never to someone closed by staff or waiting for staff. One email to the email STORED on their registration (never
+//    the typed one), with each matching person's own link (<site>/vip/<token>, at most 10); <site> is the site of the
+//    Website tab's Sync URL. The sender is the app's (the auth emails' sender name and reply-to).
+//  * Limits, all silent: 3 tries an hour and 5 a day per phone and per email (every try counts, matched or not); 30
+//    emails a day per event; the email budget the app's other emails share. The key's own budget (60 in 10 minutes)
+//    answers too_many_requests, as every write's.
+//  * Request ids: each press is its own request (submitted_at makes the body new). The same request id again (a retry
+//    of one press after a 503 or a timeout) answers 'received' and never sends a second email, whatever the body.
+//  * A TEST key matches test registrations only (registered with that test key) and DOES send the email to the test
+//    registration's own address: the only way to try delivery. A live key matches live registrations only.
+//  * The website shows one neutral sentence whatever happened, and answers its visitor before, or without waiting
+//    for, this call (match, no match, a limit, an error, a timeout: the same status, body and timing).
+//  * Logs on both sides never hold the phone, the email or a token.
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 7. Reference client (the Website tab shows this as the code to copy; the website's src/lib/event-api.ts wraps it)

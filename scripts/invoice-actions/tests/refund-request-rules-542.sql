@@ -50,6 +50,12 @@
 --   psql -X -v ON_ERROR_STOP=1 -f scripts/invoice-actions/tests/refund-request-rules-542.sql
 \set ON_ERROR_STOP on
 begin;
+-- 554 ("Already registered? Get VIP"): where it is in, its UNDO goes first of all, before 553's
+-- (it adds a function, and an older UNDO may check the function fingerprint).
+select to_regprocedure('public.event_web_vip_link_request(text,uuid,jsonb)') is not null as t554_in \gset
+\if :t554_in
+\ir ../../event-website/undo-554.sql
+\endif
 -- 553 (only an Owner changes a product's commission settings): where it is in, its UNDO goes first of
 -- all, before 552's (552's UNDO, and the older ones, check that the functions they changed are theirs).
 select coalesce((select md5(pg_get_functiondef(p.oid)) from pg_proc p

@@ -20,12 +20,14 @@ import { safeDetail, type DeliveryOutcome } from './diagnostics.ts';
 
 export interface DeliveryRequest {
   requestId: string;
-  actionType: 'verify_signup' | 'password_recovery' | 'password_changed' | 'user_invitation' | 'details_code' | 'details_changed';
+  actionType: 'verify_signup' | 'password_recovery' | 'password_changed' | 'user_invitation' | 'details_code' | 'details_changed'
+    // 554: the "Already registered? Get VIP" email (event-website), to a registered guest.
+    | 'event_vip_link';
   to: string;
   subject: string;
   html: string;
   text: string;
-  recipientRole: 'affiliate' | 'staff';
+  recipientRole: 'affiliate' | 'staff' | 'guest';
 }
 
 export interface DeliveryResult {

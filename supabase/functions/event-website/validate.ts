@@ -16,7 +16,7 @@ export type Checked<T> = { ok: true; value: T } | { ok: false; field: string };
 
 const TYPES: readonly MessageType[] = [
   'event_info', 'referral_info', 'register', 'person', 'vip_checkout', 'vip_paid', 'vip_transfer', 'vip_refund', 'sync',
-  'planning_answers',
+  'planning_answers', 'vip_link_request',
 ];
 export const MAX_CENTS = 10_000_000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -279,6 +279,16 @@ function planningSave(b: Record<string, unknown>) {
   return { submitted_at: isoTime(p.submitted_at, 'planning.submitted_at'), people };
 }
 
+// "Already registered? Get VIP" (554, 3 Dec 2026): the phone and the email typed, and when the button was pressed.
+function vipLinkRequest(b: Record<string, unknown>) {
+  const r = object(b.request, 'request', ['phone', 'email', 'submitted_at']);
+  return {
+    phone: phone(r.phone, 'request.phone'),
+    email: email(r.email, 'request.email'),
+    submitted_at: isoTime(r.submitted_at, 'request.submitted_at'),
+  };
+}
+
 /** The request as the database gets it: { type, event, …its own fields, rebuilt }. */
 export function validateRequest(body: unknown): Checked<EventWebsiteRequest> {
   try {
@@ -289,7 +299,7 @@ export function validateRequest(body: unknown): Checked<EventWebsiteRequest> {
     const own: Record<MessageType, string[]> = {
       event_info: [], sync: [], referral_info: ['code'], person: ['upgrade_token'], register: ['registration'],
       vip_checkout: ['order'], vip_paid: ['payment'], vip_transfer: ['order'], vip_refund: ['refund'],
-      planning_answers: ['planning'],
+      planning_answers: ['planning'], vip_link_request: ['request'],
     };
     const b = object(body, '', ['type', 'event', ...own[t]]);
     const event = pattern(b.event, 'event', EVENT_CODE_RE);
@@ -311,6 +321,8 @@ export function validateRequest(body: unknown): Checked<EventWebsiteRequest> {
         return { ok: true, value: { type: t, event, order: vipTransfer(b) } };
       case 'planning_answers':
         return { ok: true, value: { type: t, event, planning: planningSave(b) } };
+      case 'vip_link_request':
+        return { ok: true, value: { type: t, event, request: vipLinkRequest(b) } };
       default:
         return { ok: true, value: { type: t, event, refund: vipRefund(b) } };
     }
@@ -327,7 +339,7 @@ export function aboutOf(request: EventWebsiteRequest): Record<string, string> {
     case 'vip_checkout': case 'vip_transfer': return { order_id: request.order.order_id };
     case 'vip_paid': return { order_id: request.payment.order_id };
     case 'vip_refund': return { order_id: request.refund.order_id };
-    // planning_answers has no business id; never a token or an answer.
+    // planning_answers has no business id; never a token or an answer. vip_link_request: never the phone or email.
     default: return {};
   }
 }

@@ -73,5 +73,9 @@ export function messages(): { [T in EventWebsiteRequest['type']]: Extract<EventW
         ],
       },
     },
+    vip_link_request: {
+      type: 'vip_link_request', event: EVENT,
+      request: { phone: '+61491570737', email: 'ada@example.com', submitted_at: '2026-11-01T02:02:00.000Z' },
+    },
   };
 }

@@ -18,8 +18,8 @@ const refused = (body: unknown) => validateRequest(body) as { ok: false; field: 
 const plan = (): Any => clone(messages().planning_answers);
 const ans = (b: Any, i = 0) => b.planning.people[i].answers;
 
-Deno.test('planning_answers is a write, the tenth message', () => {
-  assertEquals([...WRITE_TYPES, ...READ_TYPES].length, 10);
+Deno.test('planning_answers is a write, the tenth message (vip_link_request, 554, is the eleventh)', () => {
+  assertEquals([...WRITE_TYPES, ...READ_TYPES].length, 11);
   assertEquals(isWriteType('planning_answers'), true);
   assertEquals(aboutOf(messages().planning_answers), {});
 });

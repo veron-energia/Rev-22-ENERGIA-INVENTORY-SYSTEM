@@ -188,6 +188,10 @@ declare
                              -- 526: the website key's check, which the event-website function asks with
                              -- the service key before it reads a message (security audit of 17 Nov 2026, L11)
                              'event_web_key_check',
+                             -- 554: an event website's "Already registered? Get VIP" request, which the
+                             -- event-website function asks with the service key (it answers with the stored
+                             -- email and the tokens the function emails; never a client role's)
+                             'event_web_vip_link_request',
                              -- 530: who sent a request (the salted key of cf-connecting-ip), which
                              -- the public QR health form counts as its owner (security audit of
                              -- 17 Nov 2026, M4)
