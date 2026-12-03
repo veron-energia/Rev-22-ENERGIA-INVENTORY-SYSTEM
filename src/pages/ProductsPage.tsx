@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { ExcelExportButton } from '../components/ExcelExport';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
-import { Product, ProductType, Brand, Category, Supplier, isOwnerOrManager } from '../types';
+import { Product, ProductType, Brand, Category, Supplier, isOwner, isOwnerOrManager } from '../types';
 import { Modal } from '../components/ui';
 import { useChangedSinceOpened } from '../hooks/useChangedSinceOpened';
 import { Plus, Pencil, Trash2, Search, Package, RefreshCw, Star, Tag, Boxes, Truck, RotateCcw, Wrench } from 'lucide-react';
@@ -46,6 +46,9 @@ const ProductsPage: React.FC = () => {
   // An Admin looks but does not change.
   const canManage = canEditProducts(profile?.role);
   const canConfig = canConfigureCatalogue(profile?.role);   // dropdowns + important flag: Owner/Manager only
+  // 553 (the Owner, 3 Dec 2026): a product's commission settings (its type and No commission for
+  // affiliates) are the Owner's; on a new product anyone who adds it still chooses its type.
+  const ownsCommission = isOwner(profile?.role);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -422,7 +425,8 @@ const ProductsPage: React.FC = () => {
             <div className="form-grid-2">
               <div className="form-group">
                 <label>Product Type</label>
-                <select value={form.product_type} onChange={e => setForm(f => ({ ...f, product_type: e.target.value as ProductType }))}>
+                <select value={form.product_type} disabled={!!editId && !ownsCommission}
+                  onChange={e => setForm(f => ({ ...f, product_type: e.target.value as ProductType }))}>
                   <option value="own">Own Product</option>
                   <option value="third_party">3rd Party Product</option>
                   <option value="no_commission">No commission — a service: delivery, fees, repairs (holds no stock)</option>
@@ -478,13 +482,18 @@ const ProductsPage: React.FC = () => {
             {form.product_type !== 'no_commission' && (
               <div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                  <input type="checkbox" data-testid="no-affiliate-commission" checked={form.no_affiliate_commission}
+                  <input type="checkbox" data-testid="no-affiliate-commission" checked={form.no_affiliate_commission} disabled={!ownsCommission}
                     onChange={e => setForm(f => ({ ...f, no_affiliate_commission: e.target.checked }))} style={{ width: 'auto' }} />
                   <span style={{ fontSize: 13 }}>No commission for affiliates</span>
                 </label>
                 <div data-testid="no-affiliate-commission-hint" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4, marginLeft: 24 }}>
                   Affiliates earn no commission on new sales of this product. It keeps its stock and type.
                 </div>
+              </div>
+            )}
+            {!ownsCommission && (!!editId || form.product_type !== 'no_commission') && (
+              <div data-testid="commission-owner-only-note" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                Only the Owner can change commission settings.
               </div>
             )}
           </div>

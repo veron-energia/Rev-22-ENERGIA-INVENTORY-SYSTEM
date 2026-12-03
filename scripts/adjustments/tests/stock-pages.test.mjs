@@ -714,7 +714,7 @@ test('Products: a save says so when a store\'s price changed, and only then', as
 });
 
 test('Products: moved to another tab and priced, a save says both', async () => {
-  await mount(P.ProductsPage, 'manager', b => {
+  await mount(P.ProductsPage, 'owner', b => {
     b.handlers.save_product = a => {
       Object.assign(b.fx.products.find(p => p.id === a.p_id), a.p_fields);
       return { success: true, product_id: a.p_id, created: false, prices_set: 2 };
@@ -781,7 +781,7 @@ test('Products: Add Service starts as No commission, Add Product as Own', async 
 });
 
 test('Products: changing a type moves it to the other tab, and says so', async () => {
-  await mount(P.ProductsPage, 'manager', savesForReal);
+  await mount(P.ProductsPage, 'owner', savesForReal);  // 553: only an Owner changes a type
   await click(button('Service'));
   await click(row('Fixture Delivery').querySelector('button[title="Edit"]'));
   assert.ok(modal().textContent.includes('Edit Service'));
@@ -836,7 +836,7 @@ test('Products: a product switched to No commission for affiliates shows a No co
 });
 
 test('Products: the form offers the switch on own and third-party products, with its note, and saves it', async () => {
-  await mount(P.ProductsPage, 'manager', switched);
+  await mount(P.ProductsPage, 'owner', switched);  // 553: the Owner's
   await click(row('Fixture Lamp').querySelector('button[title="Edit"]'));
   assert.equal(switchBox().checked, true, 'it opens as saved');
   assert.equal(modal().querySelector('[data-testid="no-affiliate-commission-hint"]').textContent,
@@ -853,7 +853,7 @@ test('Products: the form offers the switch on own and third-party products, with
 });
 
 test('Products: a No-commission product has no switch; made one, the switch is sent off', async () => {
-  await mount(P.ProductsPage, 'manager', switched);
+  await mount(P.ProductsPage, 'owner', switched);  // 553: the Owner's
   await click(button('Service'));
   await click(row('Fixture Delivery').querySelector('button[title="Edit"]'));
   assert.equal(switchBox(), null, 'not offered on a service');
@@ -866,9 +866,47 @@ test('Products: a No-commission product has no switch; made one, the switch is s
   const [save] = callsOf('save_product');
   assert.equal(save.args.p_fields.no_affiliate_commission, false);
   assert.equal(save.args.p_fields.product_type, 'no_commission');
-  await mount(P.ProductsPage, 'manager');
+  await mount(P.ProductsPage, 'owner');
   await click(buttonWith('Add Product'));
   assert.equal(switchBox().checked, false, 'a new product starts unticked');
+});
+
+// 553 (the Owner, 3 Dec 2026): only an Owner changes a product's commission settings.
+const ownerNote = () => modal().querySelector('[data-testid="commission-owner-only-note"]');
+test('Products (553): a Manager and an Inventory Manager see the type and the switch locked on a product, with the note', async () => {
+  for (const who of ['manager', 'inventory_manager']) {
+    await mount(P.ProductsPage, who, switched);
+    await click(row('Fixture Lamp').querySelector('button[title="Edit"]'));
+    assert.equal(typeSelect().disabled, true, `${who}: the type is locked`);
+    assert.equal(switchBox().disabled, true, `${who}: the switch is locked`);
+    assert.equal(switchBox().checked, true, `${who}: and shows what is saved`);
+    assert.equal(ownerNote().textContent.trim(), 'Only the Owner can change commission settings.');
+    await setValue(modal().querySelector('input'), 'Fixture Lamp renamed');
+    await click(button('Save Changes', modal()));
+    const [save] = callsOf('save_product');
+    assert.equal(save.args.p_fields.product_type, 'third_party', `${who}: the type is sent as it is`);
+    assert.equal(save.args.p_fields.no_affiliate_commission, true, `${who}: the switch is sent as it is`);
+  }
+});
+
+test('Products (553): on a new product a Manager chooses the type; the switch stays the Owner\'s', async () => {
+  await mount(P.ProductsPage, 'manager');
+  await click(buttonWith('Add Product'));
+  assert.equal(typeSelect().disabled, false, 'the type is chosen');
+  assert.equal(switchBox().disabled, true, 'the switch is locked');
+  assert.equal(ownerNote().textContent.trim(), 'Only the Owner can change commission settings.');
+  await click(button('Cancel', modal()));
+  await click(button('Service'));
+  await click(button('Add Service'));
+  assert.equal(ownerNote(), null, 'a new service: nothing locked, no note');
+});
+
+test('Products (553): the Owner has the type and the switch, and no note', async () => {
+  await mount(P.ProductsPage, 'owner', switched);
+  await click(row('Fixture Lamp').querySelector('button[title="Edit"]'));
+  assert.equal(typeSelect().disabled, false);
+  assert.equal(switchBox().disabled, false);
+  assert.equal(ownerNote(), null);
 });
 
 test('Products: an Admin sees the badge and changes nothing', async () => {

@@ -41,6 +41,13 @@
 --   psql -X -v ON_ERROR_STOP=1 -f scripts/commissions/tests/owner-repair-and-leaderboard-proof-552.sql
 \set ON_ERROR_STOP on
 begin;
+-- 553 (only an Owner changes a product's commission settings): where it is in, its UNDO goes first of
+-- all, before 552's (552's UNDO, and the older ones, check that the functions they changed are theirs).
+select coalesce((select md5(pg_get_functiondef(p.oid)) from pg_proc p
+                  where p.oid = to_regprocedure('public.save_product(uuid,jsonb,uuid[],uuid[])')), '') = 'aea7a7664a18830f93f3fad99ec1c949' as t553_in \gset
+\if :t553_in
+\ir ../../products/undo-553.sql
+\endif
 set local lock_timeout = '10s';
 set local statement_timeout = '600s';
 create temp table failed(n serial, msg text);
