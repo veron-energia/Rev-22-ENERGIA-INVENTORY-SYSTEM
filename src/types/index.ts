@@ -79,6 +79,10 @@ export interface Product {
   supplier_name: string | null;
   default_cost_price: number;
   is_important: boolean;
+  /** 551 (the Owner, 3 Dec 2026): "No commission for affiliates" on an own or third-party product:
+   *  no Tier 1 or Tier 2 commission on new sales; its type, stock and everything else stay. Missing
+   *  (undefined) before 551 is in. */
+  no_affiliate_commission?: boolean;
   brand_id: string | null;
   is_active: boolean;
   deleted_at: string | null;

@@ -30,6 +30,12 @@
 \set t499_mig `cat supabase/499_product_page_price_sets_both_stores.sql`
 \set t499_undo `cat scripts/products/undo-499.sql`
 begin;
+-- 551 (No commission for affiliates): where it is in, its UNDO goes first of all, before 546's (it puts
+-- back 538's line kinds, earning and preview, which this file pins); this run only.
+select to_regprocedure('public.product_affiliate_commission_kind(public.product_type,boolean)') is not null as t551_in \gset
+\if :t551_in
+\ir ../../products/undo-551.sql
+\endif
 -- 546 (security audit of 17 Nov 2026, L15): where it is in, its UNDO goes first, as this file pins
 -- md5s of functions it changes (only their search path); this run only, rolled back with the rest.
 select coalesce('search_path=public, pg_temp' = any (proconfig), false) as t546_in

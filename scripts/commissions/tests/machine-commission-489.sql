@@ -254,7 +254,10 @@ begin
   -- as, so the third-party machine sold in m2 stays third party when the cut-off goes.)
   perform pg_temp.check(pg_temp.previewed(pg_temp.fx('m2')) = case when to_regclass('public.invoice_line_commission_kinds') is not null
                                                                    then 'third_party 1000.00/45.00' else 'own 1000.00/150.00' end
-                        and pg_temp.previewed(pg_temp.fx('m5')) = 'own 1000.00/150.00',
+                        -- (551, the audit's pre-check: where it is in, a sale that earned no row keeps its kinds too,
+                        -- so the no-commission machine sold in m5 stays no commission when the cut-off goes.)
+                        and pg_temp.previewed(pg_temp.fx('m5')) = case when to_regprocedure('public.product_affiliate_commission_kind(public.product_type,boolean)') is not null
+                                                                        then '-' else 'own 1000.00/150.00' end,
     'M10 with no cut-off a machine earns as ours again, unless 538 keeps what it earned as (got ' || pg_temp.previewed(pg_temp.fx('m2')) || ' and ' || pg_temp.previewed(pg_temp.fx('m5')) || ')');
   update public.app_settings set machine_commission_from = v where id = true;
 end $$;

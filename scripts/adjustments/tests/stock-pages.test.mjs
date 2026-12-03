@@ -820,6 +820,63 @@ test('Products: Show deleted and the search keep to the tab', async () => {
   assert.ok(row('Fixture Gone') && !row('Fixture Old Fee'), 'deleted products alone');
 });
 
+// 551 (the Owner, 3 Dec 2026): "No commission for affiliates" on an own or third-party product.
+const switchBox = () => modal().querySelector('input[data-testid="no-affiliate-commission"]');
+const switched = b => { b.fx.products.find(p => p.id === 'p-lamp').no_affiliate_commission = true; };
+
+test('Products: a product switched to No commission for affiliates shows a No commission badge; it stays on Products', async () => {
+  await mount(P.ProductsPage, 'manager', switched);
+  const badge = row('Fixture Lamp').querySelector('[data-testid="no-affiliate-commission-badge"]');
+  assert.ok(badge && badge.textContent === 'No commission', 'the switched product carries the badge');
+  assert.ok(row('Fixture Lamp').textContent.includes('3rd Party'), 'its type is still shown');
+  assert.ok(!row('Fixture Mat').querySelector('[data-testid="no-affiliate-commission-badge"]'), 'an ordinary product has none');
+  await click(button('Service'));
+  assert.ok(!row('Fixture Lamp') && row('Fixture Delivery'), 'the Service tab is by type: the switched product is not there');
+  assert.ok(!row('Fixture Delivery').querySelector('[data-testid="no-affiliate-commission-badge"]'), 'a service shows its type alone');
+});
+
+test('Products: the form offers the switch on own and third-party products, with its note, and saves it', async () => {
+  await mount(P.ProductsPage, 'manager', switched);
+  await click(row('Fixture Lamp').querySelector('button[title="Edit"]'));
+  assert.equal(switchBox().checked, true, 'it opens as saved');
+  assert.equal(modal().querySelector('[data-testid="no-affiliate-commission-hint"]').textContent,
+    'Affiliates earn no commission on new sales of this product. It keeps its stock and type.');
+  assert.ok(switchBox().parentElement.textContent.includes('No commission for affiliates'));
+  await click(button('Cancel', modal()));
+  await click(row('Fixture Mat').querySelector('button[title="Edit"]'));
+  assert.equal(switchBox().checked, false, 'an ordinary product opens unticked');
+  await tick_box(switchBox());
+  await click(button('Save Changes', modal()));
+  const [save] = callsOf('save_product');
+  assert.equal(save.args.p_fields.no_affiliate_commission, true, 'ticked, it is sent');
+  assert.equal(save.args.p_fields.product_type, 'own', 'with the type unchanged');
+});
+
+test('Products: a No-commission product has no switch; made one, the switch is sent off', async () => {
+  await mount(P.ProductsPage, 'manager', switched);
+  await click(button('Service'));
+  await click(row('Fixture Delivery').querySelector('button[title="Edit"]'));
+  assert.equal(switchBox(), null, 'not offered on a service');
+  await click(button('Cancel', modal()));
+  await click(button('Products'));
+  await click(row('Fixture Lamp').querySelector('button[title="Edit"]'));
+  await setValue(typeSelect(), 'no_commission');
+  assert.equal(switchBox(), null, 'gone once the type is No commission');
+  await click(button('Save Changes', modal()));
+  const [save] = callsOf('save_product');
+  assert.equal(save.args.p_fields.no_affiliate_commission, false);
+  assert.equal(save.args.p_fields.product_type, 'no_commission');
+  await mount(P.ProductsPage, 'manager');
+  await click(buttonWith('Add Product'));
+  assert.equal(switchBox().checked, false, 'a new product starts unticked');
+});
+
+test('Products: an Admin sees the badge and changes nothing', async () => {
+  await mount(P.ProductsPage, 'admin', switched);
+  assert.ok(row('Fixture Lamp').querySelector('[data-testid="no-affiliate-commission-badge"]'));
+  assert.ok(!document.querySelector('button[title="Edit"]'));
+});
+
 test('Products: who may do what on Service is as on Products', async () => {
   await mount(P.ProductsPage, 'admin');
   await click(button('Service'));

@@ -30,6 +30,12 @@
 \set t501_mig `cat supabase/501_product_page_price_sets_special_sale_price.sql`
 \set t501_undo `cat scripts/products/undo-501.sql`
 begin;
+-- 551 (No commission for affiliates): where it is in, its UNDO goes first of all, before 550's (548's
+-- UNDO checks that the functions after it are production's after 549).
+select to_regprocedure('public.product_affiliate_commission_kind(public.product_type,boolean)') is not null as t551_in \gset
+\if :t551_in
+\ir ../../products/undo-551.sql
+\endif
 -- 550 (the leaderboards): where it is in, its UNDO goes first of all, before 548's (548's UNDO checks
 -- that the functions after it are production's after 549).
 select to_regprocedure('public.affiliate_portal_leaderboard(text)') is not null as t550_in \gset

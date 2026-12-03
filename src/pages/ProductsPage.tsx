@@ -17,6 +17,8 @@ interface FormState {
   /** Typed as text and checked as money (0 or more, 2 decimal places). */
   default_cost_price: string;
   is_active: boolean;
+  /** 551: No commission for affiliates (own and third-party products only). */
+  no_affiliate_commission: boolean;
   brand_id: string; categoryIds: string[]; supplierIds: string[];
 }
 
@@ -27,6 +29,7 @@ const blank = (p?: Product): FormState => ({
   supplier_name: p?.supplier_name ?? '',
   default_cost_price: p?.default_cost_price != null && Number(p.default_cost_price) !== 0 ? String(p.default_cost_price) : '',
   is_active: p?.is_active ?? true,
+  no_affiliate_commission: p?.no_affiliate_commission === true,
   brand_id: p?.brand_id ?? '', categoryIds: [], supplierIds: [],
 });
 
@@ -131,6 +134,8 @@ const ProductsPage: React.FC = () => {
         uom: form.uom.trim() || 'pcs', barcode: form.barcode.trim() || null,
         description: form.description.trim() || null, supplier_name: form.supplier_name.trim() || null,
         default_cost_price: cost, is_active: form.is_active,
+        // 551: a No-commission product earns none already, so the switch is off for it.
+        no_affiliate_commission: form.product_type !== 'no_commission' && form.no_affiliate_commission,
       },
       p_category_ids: form.categoryIds,
       p_supplier_ids: form.supplierIds,
@@ -351,7 +356,13 @@ const ProductsPage: React.FC = () => {
                       {brandName(p) && <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{brandName(p)}</div>}
                     </td>
                     <td style={{ fontFamily: 'var(--font-display)', fontSize: 12.5 }}>{p.sku}</td>
-                    <td><span className={`badge ${productTypeBadge(p.product_type)}`}>{productTypeLabel(p.product_type)}</span></td>
+                    <td>
+                      <span className={`badge ${productTypeBadge(p.product_type)}`}>{productTypeLabel(p.product_type)}</span>
+                      {p.no_affiliate_commission && p.product_type !== 'no_commission' && (
+                        <span data-testid="no-affiliate-commission-badge" className="badge badge-muted" style={{ marginLeft: 4 }}
+                          title="No commission for affiliates: affiliates earn no commission on new sales of this product.">No commission</span>
+                      )}
+                    </td>
                     <td>
                       {(() => {
                         const names = catNames(p.id);
@@ -464,6 +475,18 @@ const ProductsPage: React.FC = () => {
               <input type="checkbox" checked={form.is_active} onChange={e => setForm(f => ({ ...f, is_active: e.target.checked }))} style={{ width: 'auto' }} />
               <span style={{ fontSize: 13 }}>{form.product_type === 'no_commission' ? 'Active (available for sales)' : 'Active (available for inventory & sales)'}</span>
             </label>
+            {form.product_type !== 'no_commission' && (
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input type="checkbox" data-testid="no-affiliate-commission" checked={form.no_affiliate_commission}
+                    onChange={e => setForm(f => ({ ...f, no_affiliate_commission: e.target.checked }))} style={{ width: 'auto' }} />
+                  <span style={{ fontSize: 13 }}>No commission for affiliates</span>
+                </label>
+                <div data-testid="no-affiliate-commission-hint" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4, marginLeft: 24 }}>
+                  Affiliates earn no commission on new sales of this product. It keeps its stock and type.
+                </div>
+              </div>
+            )}
           </div>
         </Modal>
       )}

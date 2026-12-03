@@ -303,6 +303,10 @@ declare
                              -- them, as the definer); they read every affiliate's figures and names
                              'affiliate_leaderboard_short_name','affiliate_leaderboard_months',
                              'affiliate_leaderboard_friend_facts','affiliate_leaderboard_rows',
+                             -- 551: the kind a product earns affiliate commission as (no_commission for a
+                             -- No-commission product or one switched to No commission for affiliates); the
+                             -- commission line kinds and the Rules page call it, as the definer
+                             'product_affiliate_commission_kind',
                              -- 431: the module an audit entry is filed under, the trigger that
                              -- files an entry saved with none, and write_audit_ex, which saves
                              -- any audit entry it is given (service role only, like write_audit)
