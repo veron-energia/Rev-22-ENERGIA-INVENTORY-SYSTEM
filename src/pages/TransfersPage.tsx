@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { ExcelExportButton } from '../components/ExcelExport';
 import { isService } from '../lib/stock/stockPages';
+import { describeElsewhere, isFromPlace, seedSourceAllocation, sourceKey, unitsFromElsewhere } from '../lib/stock/transferSources';
 import { APPROVAL_MESSAGES, APPROVAL_NOTES, canApproveEditedTransfer, canApproveOwnRequest, reviewRaisesRequest, canResolveReceivedTransfer, transferStoreIds, worksAtStores } from '../lib/permissions/approvals';
 
 const RESOLUTION_OPTIONS: { value: string; label: string }[] = [
@@ -407,17 +408,10 @@ const TransfersPage: React.FC = () => {
     setRevisions((data as TransferRevision[]) ?? []);
   };
 
-  const seedAllocation = (key: string, quantity: number, sources: TransferSourceOption[]) => {
-    let left = Math.max(0, Math.floor(quantity));
-    const next: Record<string, number> = {};
-    [...sources].sort((a, b) => b.available - a.available).forEach(src => {
-      if (left <= 0) return;
-      const take = Math.min(left, src.available);
-      if (take > 0) {
-        next[`${src.source_type}:${src.source_id}`] = take;
-        left -= take;
-      }
-    });
+  // The transfer's own "from" place first, then the place with the most available (the owner, 4 Dec 2026:
+  // see lib/stock/transferSources). The approver can still change every box.
+  const seedAllocation = (key: string, quantity: number, sources: TransferSourceOption[], req: TransferRequest | null) => {
+    const next = seedSourceAllocation(quantity, sources, req ? { type: req.source_type, id: req.source_id } : null);
     setAlloc(a => ({ ...a, [key]: next }));
   };
 
@@ -429,7 +423,7 @@ const TransfersPage: React.FC = () => {
     if (error) { setApproveErr(error.message); return; }
     const rows = (data as TransferSourceOption[]) ?? [];
     setReviewSources(s => ({ ...s, [key]: rows }));
-    seedAllocation(key, approvedQty, rows);
+    seedAllocation(key, approvedQty, rows, approveReq);
   };
 
   const openApprove = async (req: TransferRequest) => {
@@ -458,7 +452,7 @@ const TransfersPage: React.FC = () => {
       });
     });
     setReviewSources(grouped);
-    drafts.filter(d => d.line_kind === 'product').forEach(d => seedAllocation(d.key, d.approved_quantity, grouped[d.key] ?? []));
+    drafts.filter(d => d.line_kind === 'product').forEach(d => seedAllocation(d.key, d.approved_quantity, grouped[d.key] ?? [], req));
   };
 
   const allocFor = (key: string) => Object.values(alloc[key] ?? {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
@@ -479,7 +473,7 @@ const TransfersPage: React.FC = () => {
     const cap = isManagerRole && line?.line_id && !line.added_by_approver ? line.requested_quantity : Infinity;
     const q = Math.min(cap, Math.max(0, Math.floor(Number(raw) || 0)));
     setReviewLines(ls => ls.map(l => l.key === key ? { ...l, approved_quantity: q } : l));
-    if (line?.line_kind === 'product') seedAllocation(key, q, reviewSources[key] ?? []);
+    if (line?.line_kind === 'product') seedAllocation(key, q, reviewSources[key] ?? [], approveReq);
   };
 
   const handleApprove = async () => {
@@ -883,23 +877,36 @@ const TransfersPage: React.FC = () => {
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 5 }}><strong>Source allocation</strong><span style={{ color: got === line.approved_quantity ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>{got} of {line.approved_quantity} allocated{got === line.approved_quantity ? ' ✓' : ''}</span></div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(245px, 1fr))', gap: 7 }}>
                       {sources.map(src => {
-                        const sourceKey = `${src.source_type}:${src.source_id}`;
-                        const val = alloc[line.key]?.[sourceKey] ?? 0;
-                        return <div key={sourceKey} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 7, opacity: src.available <= 0 ? 0.55 : 1 }}>
+                        const srcKey = sourceKey(src.source_type, src.source_id);
+                        const val = alloc[line.key]?.[srcKey] ?? 0;
+                        const ownPlace = isFromPlace(src, { type: approveReq.source_type, id: approveReq.source_id });
+                        return <div key={srcKey} data-from-place={ownPlace ? 'yes' : undefined} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 7, opacity: src.available <= 0 ? 0.55 : 1 }}>
                           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontWeight: 600, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{src.source_type === 'store' ? '🏪' : '🏭'} {src.source_name}</div>
-                              <div style={{ fontSize: 10.8, color: 'var(--text-muted)' }}>On Hand: {src.on_hand} · Reserved: {src.reserved} · <strong>Available: {src.available}</strong></div>
+                              <div style={{ fontSize: 10.8, color: 'var(--text-muted)' }}>{ownPlace && <strong>“From” place · </strong>}On Hand: {src.on_hand} · Reserved: {src.reserved} · <strong>Available: {src.available}</strong></div>
                             </div>
                             <input type="number" min={0} max={src.available} disabled={src.available <= 0} value={val || ''} placeholder="0" style={{ width: 72 }} onChange={e => {
                               const q = Math.max(0, Math.min(Math.floor(Number(e.target.value) || 0), src.available));
-                              setAlloc(a => ({ ...a, [line.key]: { ...(a[line.key] ?? {}), [sourceKey]: q } }));
+                              setAlloc(a => ({ ...a, [line.key]: { ...(a[line.key] ?? {}), [srcKey]: q } }));
                             }} />
                           </div>
                         </div>;
                       })}
                     </div>
                     {sources.length === 0 && <div style={{ color: 'var(--danger)', fontSize: 12 }}>No valid source locations were returned for this product.</div>}
+                    {(() => {
+                      // The owner, 4 Dec 2026: say whenever a line is set to come from anywhere but the transfer's "from" place.
+                      const from = { type: approveReq.source_type, id: approveReq.source_id };
+                      const away = unitsFromElsewhere(alloc[line.key], from);
+                      if (away.length === 0) return null;
+                      const fromName = locName(approveReq.source_type, approveReq.source_id);
+                      const fromAvailable = sources.find(s => isFromPlace(s, from))?.available ?? 0;
+                      const parts = away.map(([k, quantity]) => ({ quantity, name: sources.find(s => sourceKey(s.source_type, s.source_id) === k)?.source_name ?? 'another place' }));
+                      return <div className="alert alert-warning" role="status" data-testid="source-elsewhere" style={{ marginTop: 7, marginBottom: 0, padding: '7px 9px', fontSize: 12 }}>
+                        <span>⚠</span><div>{describeElsewhere(parts)}, not from {fromName}, this transfer’s “from” place.{fromAvailable < line.approved_quantity ? ` ${fromName} has ${fromAvailable > 0 ? `only ${fromAvailable}` : 'none'} available.` : ''}</div>
+                      </div>;
+                    })()}
                   </>}
               </div>;
             })}
@@ -910,7 +917,7 @@ const TransfersPage: React.FC = () => {
             {!isManagerRole && <button className="btn btn-secondary btn-sm" onClick={() => setReviewLines(ls => [...ls, { key: clientKey(), line_id: null, line_kind: 'product', product_id: '', manual_item_name: '', manual_uom: '', requested_quantity: 0, approved_quantity: 1, added_by_approver: true }])}><Plus size={13} /> Add Product</button>}
             {!isManagerRole && <button className="btn btn-secondary btn-sm" onClick={() => setReviewLines(ls => [...ls, { key: clientKey(), line_id: null, line_kind: 'manual', product_id: null, manual_item_name: '', manual_uom: '', requested_quantity: 0, approved_quantity: 1, added_by_approver: true }])}><Plus size={13} /> Add Manual Item</button>}
           </div>
-          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Automatic allocation uses the locations with the largest Available quantity first. You can change the split manually. Approved quantity may be lower than, equal to, or greater than the Staff request.</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Automatic allocation uses the transfer’s “from” place first, then the locations with the largest Available quantity. You can change the split manually. Approved quantity may be lower than, equal to, or greater than the Staff request.</div>
           <div className="form-group"><label>Approval note (optional)</label><input value={approveNote} onChange={e => setApproveNote(e.target.value)} /></div>
           <div className="form-group"><label>Rejection reason (required only if rejecting)</label><input value={rejectReason} onChange={e => setRejectReason(e.target.value)} placeholder="Why is this being rejected?" /></div>
         </div>

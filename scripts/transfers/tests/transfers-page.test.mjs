@@ -25,6 +25,11 @@
 //     on extra units (STOCK-M2); Resolve & Complete waits for the sources, and
 //     a choice the line no longer offers is neither sent nor swapped for
 //     another: the person is asked to choose again.
+//   * Review fills each line from the transfer's own "from" place first, even
+//     when another place has more; only what that place cannot cover comes
+//     from elsewhere (the place with the most first), and the window says so
+//     whenever a line is set to come from anywhere but the "from" place (the
+//     owner, 4 Dec 2026: a Singlet sent from Adelphi came off a warehouse);
 //   * a product with no price at the destination store is listed (452, the
 //     owner, 22 Oct 2026) in New Transfer (Owner and Staff), Edit and
 //     Review's Add Product, tagged "No price at this store — set one in Price
@@ -161,8 +166,9 @@ function createBackend(fx, me) {
       lines: fx.lines.filter(l => l.transfer_request_id === a.p_request_id).map(l => ({ id: l.id, product: 'x', sources: fx.sources[l.id] ?? [] })) }),
     create_staff_transfer_request: () => ({ success: true, id: 'r-new' }),
     create_transfer_request: () => ({ success: true, id: 'r-new' }),
-    transfer_request_sourcing: () => [],
+    transfer_request_sourcing: a => fx.sourcing?.[a.p_request_id] ?? [],
     transfer_product_sourcing: () => [],
+    review_and_dispatch_transfer: () => ({ success: true }),
     edit_transfer_request: a => ({ id: a.p_transfer_id, new_version: 2, edit_count: 1 }),
     receive_transfer: () => ({ success: true }),
     resolve_transfer_discrepancy: () => ({ success: true, completed: true, remaining: 0 }),
@@ -655,4 +661,86 @@ test('452: a failed reload keeps the tags last read, and says so until a read wo
   await setValue(from2, 'w1');
   await setValue(to2, 'sa');
   assert.ok(!modal().textContent.includes(UNREAD), 'a read that works clears the notice');
+});
+
+// ── the owner, 4 Dec 2026: a line comes from the transfer's own "from" place first ──
+// A store-to-store transfer from TFX Store A; the warehouses hold more of the product.
+const ssReq = (o = {}) => req('r-ss', { transfer_type: 'store_to_store', source_type: 'store', source_id: 'sa', dest_type: 'store', dest_id: 'sb',
+  requested_by: 'u-s1', ...o });
+const srcRow = (lineId, type, id, name, available) => ({ line_id: lineId, product_id: 'p1', product_name: 'TFX Pillow', product_sku: 'TFX-P',
+  requested: 1, approved: 1, source_type: type, source_id: id, source_name: name, on_hand: available, reserved: 0, available, allocated: 0 });
+// The quantity box of one place in the review window's "Source allocation".
+const allocBox = name => [...modal().querySelectorAll('input[type="number"]')]
+  .find(i => i.parentElement?.firstElementChild?.firstElementChild?.textContent?.includes(name)) ?? assert.fail(`no allocation box for ${name}`);
+const approvedBox = () => [...modal().querySelectorAll('label')].find(l => l.textContent === 'Approved')?.nextElementSibling ?? assert.fail('no Approved box');
+const elsewhere = () => modal().querySelector('[data-testid="source-elsewhere"]');
+const sentSources = () => callsOf('review_and_dispatch_transfer').map(c => c.args.p_lines.map(l => l.sources));
+
+test('4 Dec 2026: Review fills a line from the transfer\'s own "from" place, though a warehouse has more, and sends it from there', async () => {
+  await mount('owner', fx => {
+    fx.requests.push(ssReq());
+    fx.lines.push(line('l-ss', 'r-ss', 'p1', { quantity: 1 }));
+    fx.sourcing = { 'r-ss': [srcRow('l-ss', 'warehouse', 'w1', 'TFX WH 1', 43), srcRow('l-ss', 'store', 'sa', 'TFX Store A', 5)] };
+  });
+  await click(button('Review', rowOf('r-ss')));
+  assert.equal(allocBox('TFX Store A').value, '1', 'the "from" store is filled');
+  assert.equal(allocBox('TFX WH 1').value, '', 'the warehouse with more is not');
+  assert.ok(modal().textContent.includes('1 of 1 allocated'));
+  assert.equal(elsewhere(), null, 'nothing comes from elsewhere, so no warning');
+  assert.equal(modal().querySelectorAll('[data-from-place="yes"]').length, 1, 'one place is marked as the "from" place');
+  assert.ok(modal().querySelector('[data-from-place="yes"]').textContent.includes('TFX Store A'));
+  assert.ok(modal().textContent.includes('Automatic allocation uses the transfer’s “from” place first, then the locations with the largest Available quantity.'));
+  await click(button('Approve & Dispatch', modal()));
+  assert.deepEqual(sentSources(), [[[{ source_type: 'store', source_id: 'sa', quantity: 1 }]]]);
+});
+
+test('4 Dec 2026: when the "from" place has too few, the rest comes from the place with the most, and the window says so', async () => {
+  await mount('owner', fx => {
+    fx.requests.push(ssReq());
+    fx.lines.push(line('l-ss', 'r-ss', 'p1', { quantity: 3 }));
+    fx.sourcing = { 'r-ss': [srcRow('l-ss', 'warehouse', 'w2', 'TFX WH 2', 4), srcRow('l-ss', 'store', 'sa', 'TFX Store A', 1),
+      srcRow('l-ss', 'warehouse', 'w1', 'TFX WH 1', 9)] };
+  });
+  await click(button('Review', rowOf('r-ss')));
+  assert.equal(allocBox('TFX Store A').value, '1');
+  assert.equal(allocBox('TFX WH 1').value, '2');
+  assert.equal(allocBox('TFX WH 2').value, '');
+  assert.ok(elsewhere()?.textContent.includes('2 come from TFX WH 1, not from TFX Store A, this transfer’s “from” place. TFX Store A has only 1 available.'),
+    elsewhere()?.textContent);
+  // Lowering the approved quantity fills it again, from the "from" place first: nothing from elsewhere now.
+  await setValue(approvedBox(), '1');
+  assert.equal(allocBox('TFX Store A').value, '1');
+  assert.equal(allocBox('TFX WH 1').value, '');
+  assert.equal(elsewhere(), null);
+  await setValue(approvedBox(), '3');
+  assert.ok(elsewhere()?.textContent.includes('2 come from TFX WH 1'));
+  await click(button('Approve & Dispatch', modal()));
+  assert.deepEqual(sentSources(), [[[{ source_type: 'store', source_id: 'sa', quantity: 1 }, { source_type: 'warehouse', source_id: 'w1', quantity: 2 }]]]);
+});
+
+test('4 Dec 2026: a line moved by hand to another place is sent from there, and the window says so', async () => {
+  await mount('owner', fx => {
+    fx.requests.push(ssReq());
+    fx.lines.push(line('l-ss', 'r-ss', 'p1', { quantity: 1 }));
+    fx.sourcing = { 'r-ss': [srcRow('l-ss', 'warehouse', 'w1', 'TFX WH 1', 43), srcRow('l-ss', 'store', 'sa', 'TFX Store A', 5)] };
+  });
+  await click(button('Review', rowOf('r-ss')));
+  await setValue(allocBox('TFX Store A'), '0');
+  await setValue(allocBox('TFX WH 1'), '1');
+  const said = elsewhere()?.textContent ?? '';
+  assert.ok(said.includes('1 comes from TFX WH 1, not from TFX Store A, this transfer’s “from” place.'), said);
+  assert.ok(!said.includes('available'), 'the "from" place has enough, so no shortage is said');
+  await click(button('Approve & Dispatch', modal()));
+  assert.deepEqual(sentSources(), [[[{ source_type: 'warehouse', source_id: 'w1', quantity: 1 }]]]);
+});
+
+test('4 Dec 2026: a request with no "from" place still starts from the place with the most, with no warning', async () => {
+  await mount('owner', fx => {
+    fx.sourcing = { 'r-staff': [srcRow('l-staff', 'warehouse', 'w2', 'TFX WH 2', 3), srcRow('l-staff', 'warehouse', 'w1', 'TFX WH 1', 10)] };
+  });
+  await click(button('Review', rowOf('r-staff')));
+  assert.equal(allocBox('TFX WH 1').value, '5');
+  assert.equal(allocBox('TFX WH 2').value, '');
+  assert.equal(elsewhere(), null);
+  assert.equal(modal().querySelectorAll('[data-from-place="yes"]').length, 0);
 });
