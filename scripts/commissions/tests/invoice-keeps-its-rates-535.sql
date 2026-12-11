@@ -765,16 +765,18 @@ select pg_temp.check(:'LAST_ERROR_MESSAGE' like '535 is already in on this datab
 \endif
 \endif
 
-select count(*) as n_failed from failed \gset
+select case when is_called then last_value else 0 end as n_failed from pg_temp.failed_n_seq \gset
 \if :is_control
 \echo control: :n_failed checks failed without 535 (each is one 535 makes pass)
 select string_agg(split_part(msg, ' ', 1), ' ' order by n) as control_failed from failed \gset
-\echo control failed: :control_failed
+\echo control failed (still recorded): :control_failed
 rollback;
 \else
-do $$ begin
-  if (select count(*) from failed) > 0 then
-    raise exception '% check(s) failed: %', (select count(*) from failed), (select string_agg(msg, E'\n' order by n) from failed);
+do $$ declare v_failed bigint; v_rows bigint; begin
+  select case when is_called then last_value else 0 end into v_failed from pg_temp.failed_n_seq;
+  select count(*) into v_rows from failed;
+  if v_failed > 0 then
+    raise exception '% check(s) failed. Still recorded: %. %', v_failed, coalesce((select string_agg(msg, E'\n' order by n) from failed), '(none)'), case when v_failed > v_rows then format('%s failure(s) were undone by a rollback to savepoint; see the FAIL lines printed above.', v_failed - v_rows) else '' end;
   end if;
   raise notice 'ALL PASSED';
 end $$;

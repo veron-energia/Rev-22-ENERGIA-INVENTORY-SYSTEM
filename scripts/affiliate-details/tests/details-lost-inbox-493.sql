@@ -414,10 +414,11 @@ select pg_temp.check(:'g5_msg' = '493: another function takes the name affiliate
 select pg_temp.check(pg_temp.g_state() = :'g_before', 'G6 after the refusals every function and grant is as it was');
 
 do $$
-declare n int; msgs text;
+declare n bigint; rows_n bigint; msgs text;
 begin
-  select count(*), string_agg(msg, E'\n') into n, msgs from failed;
-  if n > 0 then raise exception '% check(s) failed:%', n, E'\n' || msgs; end if;
+  select case when is_called then last_value else 0 end into n from pg_temp.failed_n_seq;
+  select count(*), string_agg(msg, E'\n') into rows_n, msgs from failed;
+  if n > 0 then raise exception '% check(s) failed. Still recorded: %. %', n, coalesce(msgs, '(none)'), case when n > rows_n then format('%s failure(s) were undone by a rollback to savepoint; see the FAIL lines printed above.', n - rows_n) else '' end; end if;
   raise notice 'ALL PASSED: a code to the new email only, the wait for staff, decisions, approval, unverified and unproven logins, refusals, the address on the record';
 end $$;
 rollback;

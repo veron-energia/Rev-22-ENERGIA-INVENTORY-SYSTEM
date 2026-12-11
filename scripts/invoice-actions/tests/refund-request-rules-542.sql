@@ -488,9 +488,11 @@ select pg_temp.check(:'LAST_ERROR_MESSAGE' like '542 is already in on this datab
 \echo NOTE  B, G5, G6, U and M are skipped (542 was not installed by this file)
 \endif
 
-do $$ begin
-  if (select count(*) from failed) > 0 then
-    raise exception '% check(s) failed: %', (select count(*) from failed), (select string_agg(msg, E'\n' order by n) from failed);
+do $$ declare v_failed bigint; v_rows bigint; begin
+  select case when is_called then last_value else 0 end into v_failed from pg_temp.failed_n_seq;
+  select count(*) into v_rows from failed;
+  if v_failed > 0 then
+    raise exception '% check(s) failed. Still recorded: %. %', v_failed, coalesce((select string_agg(msg, E'\n' order by n) from failed), '(none)'), case when v_failed > v_rows then format('%s failure(s) were undone by a rollback to savepoint; see the FAIL lines printed above.', v_failed - v_rows) else '' end;
   end if;
   raise notice 'ALL PASSED';
 end $$;

@@ -312,7 +312,7 @@ end $$;
 do $$ begin perform pg_temp.ok(to_regprocedure('public.product_is_service(uuid)') is not null, 'I0 495 is in (skip_install)'); end $$;
 \else
 do $$
-declare fp0 text := pg_temp.fp(); g0 text := pg_temp.grants(); fp1 text; e text; d text;
+declare fp0 text := pg_temp.fp(); g0 text := pg_temp.grants(); fp1 text; e text; d text; i2 boolean;
 begin
   perform pg_temp.ok(to_regprocedure('public.product_is_service(uuid)') is null, 'I1 495 is not in yet');
   -- A function not as tested stops it, changing nothing.
@@ -321,11 +321,12 @@ begin
     execute replace(d, 'cross join lateral', '/* changed */ cross join lateral');
     fp1 := pg_temp.fp();
     e := pg_temp.err(current_setting('t495.mig'));
-    perform pg_temp.ok(e like '495: public.invoice_goods_out(uuid) is not the version this was tested against%' and pg_temp.fp() = fp1,
-      'I2 a patched function not as tested: refused, nothing changed');
+    i2 := e like '495: public.invoice_goods_out(uuid) is not the version this was tested against%' and pg_temp.fp() = fp1;
     raise exception using errcode = 'P0495';
   exception when sqlstate 'P0495' then null;
   end;
+  -- I2 is recorded only now: a row written inside the block above would be undone with it, pass or fail.
+  perform pg_temp.ok(i2, 'I2 a patched function not as tested: refused, nothing changed');
   -- Install; then again, changing nothing.
   e := pg_temp.err(current_setting('t495.mig'));
   perform pg_temp.ok(e is null, 'I3 installs: ' || coalesce(e, 'yes'));

@@ -1171,10 +1171,11 @@ select pg_temp.check((select count(*) from public.invoice_handovers h join publi
 
 -- ═════ Result ═════
 do $$
-declare n int; list text;
+declare n bigint; rows_n bigint; list text;
 begin
-  select count(*), string_agg(f.msg, E'\n' order by f.n) into n, list from failed f;
-  if n > 0 then raise exception '% check(s) failed:%', n, E'\n' || list; end if;
+  select case when is_called then last_value else 0 end into n from pg_temp.failed_n_seq;
+  select count(*), string_agg(f.msg, E'\n' order by f.n) into rows_n, list from failed f;
+  if n > 0 then raise exception '% check(s) failed. Still recorded: %. %', n, coalesce(list, '(none)'), case when n > rows_n then format('%s failure(s) were undone by a rollback to savepoint; see the FAIL lines printed above.', n - rows_n) else '' end; end if;
   raise notice 'ALL PASSED';
 end $$;
 rollback;

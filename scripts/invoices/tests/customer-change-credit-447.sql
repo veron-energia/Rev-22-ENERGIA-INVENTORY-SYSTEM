@@ -1318,10 +1318,11 @@ select pg_temp.check(pg_temp.nt('S.holds') = pg_temp.ot('S.holds')
   || '(the split keeps naming the share''s customer: NOT COVERED): ' || pg_temp.n('S')::text);
 
 do $$
-declare n int; m text;
+declare n bigint; rows_n bigint; m text;
 begin
-  select count(*), string_agg(msg, E'\n  ') into n, m from failed;
-  if n > 0 then raise exception E'customer-change-credit-447: % check(s) failed:\n  %', n, m; end if;
+  select case when is_called then last_value else 0 end into n from pg_temp.failed_n_seq;
+  select count(*), string_agg(msg, E'\n  ') into rows_n, m from failed;
+  if n > 0 then raise exception 'customer-change-credit-447: % check(s) failed. Still recorded: %. %', n, coalesce(m, '(none)'), case when n > rows_n then format('%s failure(s) were undone by a rollback to savepoint; see the FAIL lines printed above.', n - rows_n) else '' end; end if;
   raise notice 'customer-change-credit-447: all checks passed';
 end $$;
 rollback;
