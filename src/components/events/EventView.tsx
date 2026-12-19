@@ -315,7 +315,7 @@ export const EventView: React.FC<{
         guests === null
           ? <div className="card empty-state"><p>{loading ? 'Loading the guest list…' : 'The guest list could not be loaded.'}</p></div>
           : <CheckInPanel event={event} guests={guests} loads={loads} today={today}
-              currentUserName={currentUserName} onGuestChange={onGuestChange}
+              currentUserId={currentUserId} currentUserName={currentUserName} onGuestChange={onGuestChange}
               extras={extras} onExtrasChanged={() => { void loadExtras(); }} planning={planning} />
       )}
       {tab === 'planning' && showsPlanning && <PlanningTab event={event} hasWebsite={!!extras?.settings} />}

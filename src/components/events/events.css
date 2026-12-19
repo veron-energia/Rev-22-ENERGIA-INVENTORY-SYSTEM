@@ -145,10 +145,32 @@
 .events-inline-error { grid-column: 1 / -1; font-size: 12.5px; color: var(--danger); }
 /* 415: a second door device answered "already checked in". */
 .events-inline-note { grid-column: 1 / -1; font-size: 12.5px; color: #92400e; font-weight: 600; }
+/* 559: the Staff notes box beside the actions; on a narrower screen under the code and the actions, on a phone under them. */
+.events-checkin-row.with-staff-note { grid-template-columns: minmax(0, 1fr) 150px auto minmax(220px, 300px); }
+.events-staff-note { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.events-staff-note-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.events-staff-note-head label { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.events-staff-note-state { font-weight: 600; white-space: nowrap; }
+.events-staff-note-state.saved { color: var(--success); }
+.events-staff-note-state.failed, .events-staff-note-state.changed { color: var(--danger); }
+.events-staff-note textarea {
+  display: block; width: 100%; min-height: 46px; max-height: 180px; padding: 11px 12px; font-size: 16px; line-height: 1.35; resize: none; overflow-y: auto;
+}
+.events-staff-note-problem {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; color: var(--danger); overflow-wrap: anywhere;
+}
+.events-staff-note-problem .btn { min-height: 36px; }
+@media (max-width: 1180px) {
+  .events-checkin-row.with-staff-note { grid-template-columns: minmax(0, 1fr) 150px auto; }
+  .events-checkin-row.with-staff-note > :first-child { grid-row: 1 / span 2; }
+  .events-staff-note { grid-column: 2 / -1; }
+}
 /* EVENTS-2: the list is for another day than today. */
 .events-checkin-today { align-items: center; margin-bottom: 12px; }
 @media (max-width: 640px) {
-  .events-checkin-row { grid-template-columns: 1fr; }
+  .events-checkin-row, .events-checkin-row.with-staff-note { grid-template-columns: 1fr; }
+  .events-checkin-row.with-staff-note > :first-child { grid-row: auto; }
+  .events-staff-note { grid-column: auto; }
   .events-checkin-actions { justify-content: stretch; }
   .events-checkin-actions .btn { flex: 1 1 auto; }
   .events-scope .btn { min-height: 40px; }

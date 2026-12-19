@@ -368,6 +368,7 @@ function membership(inv: Inv): { event_id: string; source: 'staff' | 'event_day'
   return { event_id: chosen.id, source: onDay && onDay.id === chosen.id ? 'event_day' : 'ticket' };
 }
 
+const staffNotes: Record<string, { note: string; version: number; updated_by_name: string | null }> = {};
 const rpcs: Record<string, (a: any) => unknown> = {
   // As 96 defines it, a Manager is offered every active store, while
   // event_save accepts only stores they work in: picking East Store as the
@@ -838,6 +839,15 @@ const rpcs: Record<string, (a: any) => unknown> = {
   event_web_test_clear: () => ({ registrations: 0, orders: 0, requests: 0 }),
 
   // 436 round 7: the guests' planning answers (S1-S4).
+  // 559: the staff notes of the Check-in list, versioned as the server's are.
+  event_staff_notes_list: () => Object.entries(staffNotes).map(([k, n]) => ({ guest_id: k.split('|')[0], day: k.split('|')[1], ...n })),
+  event_staff_note_save: ({ p_guest_id, p_day, p_note, p_version }) => {
+    const k = `${p_guest_id}|${p_day}`;
+    const now = staffNotes[k] ?? { note: '', version: 0, updated_by_name: null };
+    if (now.note !== p_note && now.version !== p_version) return { saved: false, ...now };
+    if (now.note !== p_note) staffNotes[k] = { note: p_note, version: now.version + 1, updated_by_name: 'Preview Person' };
+    return { saved: true, ...(staffNotes[k] ?? now) };
+  },
   event_planning_list: ({ p_event_id }) => {
     const e = findEvent(p_event_id); mustRun(e);
     return {

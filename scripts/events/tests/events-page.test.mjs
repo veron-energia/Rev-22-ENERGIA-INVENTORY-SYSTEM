@@ -1908,3 +1908,313 @@ test('a database without round 7\'s planning answers: the page is as before (PGR
   assert.equal(document.querySelector('[data-plan-badges]'), null, 'the door shows none either');
   assert.deepEqual(globalThis.__renderErrors, []);
 });
+
+// ── 559: staff notes on the Check-in list ──────────────────────────────────
+// A small server for them, answering as event_staff_note_save does (the real
+// one is tested against PostgreSQL in staff-notes-559.sql). `fail` refuses or
+// loses a save; `hold` and `holdList` keep an answer back after it was worked
+// out. Each test has its own event id: the page keeps unsaved text per event.
+let noteEvents = 0;
+async function openNotes({ rows = {}, role = 'staff', failList = null } = {}) {
+  const srv = { db: new Map(Object.entries(rows).map(([k, v]) => [k, { version: 1, by: 'Staff Two', ...v }])),
+    fail: null, failList, hold: null, holdList: null };
+  const id = `ev-note-${++noteEvents}`;
+  await mount({ role, setup: b => {
+    b.handlers.events_list = () => [{ ...makeFixture().event, id, can_manage: false }];
+    const rpc = b.client.rpc;
+    const lost = { data: null, error: { message: 'TypeError: Failed to fetch', code: '' } };
+    b.client.rpc = (name, args) => {
+      if (!name.startsWith('event_staff_note')) return rpc(name, args);
+      b.calls.push({ kind: 'rpc', name, args });
+      return (async () => {
+        if (name === 'event_staff_notes_list') {
+          const data = [...srv.db].map(([k, r]) => ({ guest_id: k.split('|')[0], day: k.split('|')[1], note: r.note, version: r.version, updated_by_name: r.by }));
+          if (srv.holdList) await srv.holdList;
+          return srv.failList ? { data: null, error: { message: srv.failList, code: '' } } : { data, error: null };
+        }
+        if (srv.fail === 'refused') return { data: null, error: { message: 'You do not have access to this event', code: '42501' } };
+        if (srv.fail === 'not sent') return lost;
+        const k = `${args.p_guest_id}|${args.p_day}`;
+        const cur = srv.db.get(k) ?? { note: '', version: 0, by: null };
+        let saved = true;
+        if (cur.note !== args.p_note) {
+          saved = cur.version === args.p_version;
+          if (saved) srv.db.set(k, { note: args.p_note, version: cur.version + 1, by: USERS[role].full_name });
+        }
+        if (srv.fail === 'answer lost') return lost;
+        const now = srv.db.get(k) ?? cur;
+        if (srv.hold) await srv.hold;
+        return { data: { saved, note: now.note, version: now.version, updated_by_name: now.by }, error: null };
+      })();
+    };
+  } });
+  await openEvent();
+  await openTab('Check-in');
+  return srv;
+}
+const gate = () => { let open; const shut = new Promise(r => { open = r; }); return { shut, open }; };
+const pause = async (ms = 780) => { await act(async () => { await new Promise(r => setTimeout(r, ms)); }); await tick(3); };
+const noteBox = id => doorRow(id)?.querySelector('textarea');
+const noteState = id => doorRow(id).querySelector('.events-staff-note-state').textContent;
+const noteAlert = () => document.querySelector('[data-staff-notes-alert]');
+const saves = () => callsOf('event_staff_note_save').map(c => [c.args.p_guest_id, c.args.p_day, c.args.p_note, c.args.p_version]);
+const leave = async id => { await act(async () => { noteBox(id).dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })); }); await tick(); };
+
+test('559: a Staff notes box on every row, apart from the Code and the registration Note; saved after a pause or on leaving it', async () => {
+  const srv = await openNotes();
+  assert.deepEqual([...document.querySelectorAll('.events-checkin-row')].map(r => r.querySelectorAll('textarea').length), [1, 1, 1]);
+  const row = doorRow('g-3');
+  assert.equal(noteBox('g-3').getAttribute('aria-label'), 'Staff notes for Guest Three');
+  assert.equal(row.querySelector('.events-staff-note label').textContent, 'Staff notes');
+  assert.ok(row.querySelector('input[aria-label="Code for Guest Three"]') && button('Check in', row), 'the Code and Check in are as before');
+  assert.equal(noteBox('g-1').disabled, false, 'a guest already checked in has it too');
+
+  await setValue(noteBox('g-3'), 'Wants');
+  await setValue(noteBox('g-3'), 'Wants a call back');
+  assert.equal(saves().length, 0, 'not on each key');
+  assert.equal(noteState('g-3'), 'Saving…');
+  await pause();
+  assert.deepEqual(saves(), [['g-3', D1, 'Wants a call back', 0]], 'one save after the pause');
+  assert.equal(noteState('g-3'), '✓ Saved');
+
+  await setValue(noteBox('g-3'), 'Wants a call back on Monday');
+  await leave('g-3');
+  assert.deepEqual(saves().at(-1), ['g-3', D1, 'Wants a call back on Monday', 1], 'at once on leaving the box');
+  await pause();
+  assert.equal(saves().length, 2, 'and not a second time');
+  await leave('g-3');
+  assert.equal(saves().length, 2, 'leaving it unchanged saves nothing');
+
+  await setValue(noteBox('g-3'), '');
+  await leave('g-3');
+  assert.deepEqual([saves().at(-1), srv.db.get(`g-3|${D1}`).note, noteState('g-3')], [['g-3', D1, '', 2], '', '✓ Saved'], 'cleared');
+  assert.equal(callsOf('event_check_in').length, 0);
+  assert.ok(text().includes('Checked in 1 of 3 registered'), 'no count moved');
+
+  await click(dayBtn(D2));
+  assert.ok(doorRow('g-4').textContent.includes('Note: VEG') && noteBox('g-4').value === '', 'the registration Note stays its own line');
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('559: two days and two guests never share a note, also while answers are slow', async () => {
+  const srv = await openNotes({ rows: { [`g-1|${D2}`]: { note: 'Sunday only' } } });
+  const g = gate();
+  srv.hold = g.shut;
+  await setValue(noteBox('g-2'), 'Saturday note');
+  await pause();
+  assert.equal(noteState('g-2'), 'Saving…', 'the answer is slow');
+  await click(dayBtn(D2));
+  assert.equal(noteBox('g-2').value, '', 'the other day starts empty');
+  assert.equal(noteBox('g-1').value, 'Sunday only');
+  await setValue(noteBox('g-2'), 'Sunday note');
+  await click(dayBtn(D1));           // before its pause is over
+  assert.equal(noteBox('g-2').value, 'Saturday note');
+  assert.equal(noteBox('g-1').value, '');
+  await pause();
+  assert.deepEqual(saves(), [['g-2', D1, 'Saturday note', 0], ['g-2', D2, 'Sunday note', 0]]);
+  srv.hold = null; g.open();
+  await tick();
+  assert.equal(noteState('g-2'), '✓ Saved');
+  await click(dayBtn(D2));
+  assert.deepEqual([noteBox('g-2').value, noteState('g-2')], ['Sunday note', '✓ Saved']);
+  assert.deepEqual([...srv.db].map(([k, r]) => [k, r.note]).sort(), [[`g-1|${D2}`, 'Sunday only'], [`g-2|${D1}`, 'Saturday note'], [`g-2|${D2}`, 'Sunday note']].sort());
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('559: typing, Enter and saving never check anyone in; a quick check-in and an Undo leave the note alone', async () => {
+  const srv = await openNotes();
+  await setValue(noteBox('g-3'), 'Line one');
+  const enter = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => { noteBox('g-3').dispatchEvent(enter); });
+  await tick();
+  assert.equal(enter.defaultPrevented, false, 'Enter is a new line');
+  assert.equal(modal(), null, 'and asks for no check-in');
+  await setValue(noteBox('g-3'), 'Line one\nLine two');
+  // Check in at once, before the note has gone out.
+  await click(button('Check in', doorRow('g-3')));
+  await click(button(`Check in for ${wdDMon(D1)}`, footer()));
+  assert.deepEqual(callsOf('event_check_in').map(c => c.args), [{ p_guest_id: 'g-3', p_day: D1, p_attended: true, p_code: null }], 'the check-in is what it always was');
+  assert.ok(doorRow('g-3').classList.contains('done'));
+  assert.equal(noteBox('g-3').value, 'Line one\nLine two', 'the text is still there');
+  await pause();
+  assert.equal(srv.db.get(`g-3|${D1}`).note, 'Line one\nLine two');
+  // Edited after the check-in: the check-in is not sent again.
+  await setValue(noteBox('g-3'), 'Edited after');
+  await leave('g-3');
+  assert.equal(srv.db.get(`g-3|${D1}`).note, 'Edited after');
+  assert.ok(button('Undo', doorRow('g-3')) && !button('Save code', doorRow('g-3')), 'the code did not change');
+  // Undo, with a change still unsaved.
+  await setValue(noteBox('g-3'), 'Edited before the Undo');
+  await click(button('Undo', doorRow('g-3')));
+  await click(button('Undo check-in', footer()));
+  assert.ok(!doorRow('g-3').classList.contains('done'));
+  await pause();
+  assert.deepEqual([noteBox('g-3').value, srv.db.get(`g-3|${D1}`).note], ['Edited before the Undo', 'Edited before the Undo']);
+  assert.deepEqual(callsOf('event_check_in').map(c => c.args.p_attended), [true, false], 'one check-in, one Undo, nothing from the note');
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('559: a save that fails keeps the text and says so; Retry, or the next refresh, sends it', async () => {
+  const srv = await openNotes();
+  srv.fail = 'not sent';
+  await setValue(noteBox('g-3'), 'Keep me');
+  await pause();
+  assert.equal(noteState('g-3'), 'Not saved');
+  assert.ok(doorRow('g-3').querySelector('.events-staff-note-problem[role="alert"]').textContent.includes('No connection to the server. Your text is kept here.'));
+  assert.equal(noteBox('g-3').value, 'Keep me');
+  assert.equal(noteAlert(), null, 'in sight: the row says it');
+  // Out of sight (a filter, another day), the page still says whose note it is.
+  await click(button('Checked in'));
+  assert.equal(doorRow('g-3'), null);
+  assert.ok(noteAlert().textContent.includes(`Staff notes not saved yet: Guest Three (${wdDMon(D1)})`), noteAlert().textContent);
+  await click(button('Everyone'));
+  await click(dayBtn(D2));
+  assert.ok(noteAlert().textContent.includes('Guest Three'));
+  await click(dayBtn(D1));
+  assert.equal(noteBox('g-3').value, 'Keep me');
+  srv.fail = null;
+  await click(button('Retry', doorRow('g-3')));
+  assert.deepEqual([srv.db.get(`g-3|${D1}`).note, noteState('g-3')], ['Keep me', '✓ Saved']);
+
+  // Refused by the server: its own words.
+  srv.fail = 'refused';
+  await setValue(noteBox('g-2'), 'Also kept');
+  await leave('g-2');
+  assert.ok(doorRow('g-2').textContent.includes('You do not have access to this event'));
+  srv.fail = null;
+  await fire(dom.window, 'focus');
+  await tick();
+  assert.deepEqual([srv.db.get(`g-2|${D1}`).note, noteState('g-2')], ['Also kept', '✓ Saved'], 'the refresh sent it');
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('559: an answer that is lost, or never comes, is safe to send again and to type on', async () => {
+  const srv = await openNotes();
+  srv.fail = 'answer lost';
+  await setValue(noteBox('g-3'), 'One');
+  await pause();
+  assert.equal(noteState('g-3'), 'Not saved', 'though the server has it');
+  srv.fail = null;
+  await setValue(noteBox('g-3'), 'One two');
+  await pause();
+  assert.deepEqual(saves(), [['g-3', D1, 'One', 0], ['g-3', D1, 'One two', 0], ['g-3', D1, 'One two', 1]], 'it goes on from its own earlier save');
+  assert.deepEqual([srv.db.get(`g-3|${D1}`).note, noteState('g-3')], ['One two', '✓ Saved']);
+
+  const real = dom.window.setTimeout;
+  dom.window.setTimeout = (f, ms, ...a) => real.call(dom.window, f, ms === 20_000 ? 40 : ms, ...a);
+  try {
+    srv.hold = gate().shut;          // never opened
+    await setValue(noteBox('g-2'), 'No answer');
+    await leave('g-2');
+    await pause(80);
+    assert.equal(noteState('g-2'), 'Not saved');
+    srv.hold = null;
+    await click(button('Retry', doorRow('g-2')));
+    assert.deepEqual([srv.db.get(`g-2|${D1}`), noteState('g-2')], [{ note: 'No answer', version: 1, by: 'Staff One' }, '✓ Saved']);
+  } finally { dom.window.setTimeout = real; }
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('559: one save at a time; what is typed during a slow one goes out after it', async () => {
+  const srv = await openNotes();
+  const g = gate();
+  srv.hold = g.shut;
+  await setValue(noteBox('g-3'), 'A');
+  await pause();
+  await setValue(noteBox('g-3'), 'A B');
+  await pause();
+  assert.equal(saves().length, 1, 'the second waits for the first');
+  srv.hold = null; g.open();
+  await tick();
+  assert.deepEqual(saves(), [['g-3', D1, 'A', 0], ['g-3', D1, 'A B', 1]]);
+  assert.deepEqual([noteBox('g-3').value, srv.db.get(`g-3|${D1}`).note, noteState('g-3')], ['A B', 'A B', '✓ Saved']);
+});
+
+test('559: another device\'s change is shown, and is never written over without asking', async () => {
+  const srv = await openNotes({ rows: { [`g-3|${D1}`]: { note: 'First' } } });
+  assert.equal(noteBox('g-3').value, 'First', 'read back from the server');
+  srv.db.set(`g-2|${D1}`, { note: 'From the other phone', version: 1, by: 'Staff Two' });
+  await fire(dom.window, 'focus');
+  assert.equal(noteBox('g-2').value, 'From the other phone', 'the refresh brings it');
+
+  await setValue(noteBox('g-3'), 'Mine');
+  srv.db.set(`g-3|${D1}`, { note: 'Theirs', version: 2, by: 'Staff Two' });
+  await fire(dom.window, 'focus');
+  assert.equal(noteBox('g-3').value, 'Mine', 'a refresh does not replace what is being typed');
+  await pause();
+  assert.equal(srv.db.get(`g-3|${D1}`).note, 'Theirs', 'not written over');
+  assert.ok(doorRow('g-3').textContent.includes('Staff Two changed this note to: “Theirs” while you were typing.'), doorRow('g-3').textContent);
+  await setValue(noteBox('g-3'), 'Mine, longer');
+  await pause();
+  assert.equal(saves().length, 1, 'nothing more is sent until someone chooses');
+  await click(button('Keep mine', doorRow('g-3')));
+  assert.deepEqual([srv.db.get(`g-3|${D1}`).note, noteState('g-3')], ['Mine, longer', '✓ Saved']);
+
+  srv.db.set(`g-3|${D1}`, { note: 'Theirs again', version: 9, by: 'Staff Two' });
+  await setValue(noteBox('g-3'), 'Mine again');
+  await leave('g-3');
+  await click(button('Use theirs', doorRow('g-3')));
+  assert.deepEqual([noteBox('g-3').value, srv.db.get(`g-3|${D1}`).note, noteState('g-3')], ['Theirs again', 'Theirs again', '✓ Saved']);
+  assert.equal(callsOf('event_check_in').length, 0);
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('559: a read that started before a save here does not bring the old note back', async () => {
+  const srv = await openNotes({ rows: { [`g-3|${D1}`]: { note: 'Old' } } });
+  const g = gate();
+  srv.holdList = g.shut;
+  await fire(dom.window, 'focus');   // reads 'Old', and is slow to answer
+  await setValue(noteBox('g-3'), 'New');
+  await leave('g-3');
+  assert.equal(noteState('g-3'), '✓ Saved');
+  srv.holdList = null; g.open();
+  await tick();
+  assert.deepEqual([noteBox('g-3').value, srv.db.get(`g-3|${D1}`).note], ['New', 'New']);
+});
+
+test('559: leaving Check-in, the event or the page before a note is saved does not lose it', async () => {
+  const srv = await openNotes();
+  await setValue(noteBox('g-3'), 'Typed, then left');
+  const warns = () => { const ev = new dom.window.Event('beforeunload', { cancelable: true }); dom.window.dispatchEvent(ev); return ev.defaultPrevented; };
+  await openTab('Guests');
+  assert.equal(srv.db.get(`g-3|${D1}`).note, 'Typed, then left', 'sent on leaving the tab');
+  assert.equal(warns(), false, 'all saved: the page closes without a question');
+  await openTab('Check-in');
+  assert.equal(noteBox('g-3').value, 'Typed, then left');
+
+  srv.fail = 'not sent';
+  await setValue(noteBox('g-3'), 'Not saved yet');
+  await click(button('All events'));
+  assert.equal(warns(), true, 'closing the page with one unsaved asks first');
+  await tick();
+  srv.failList = 'down';
+  await openEvent();
+  await openTab('Check-in');
+  assert.deepEqual([noteBox('g-3').value, noteState('g-3')], ['Not saved yet', 'Not saved'], 'kept');
+  srv.fail = null; srv.failList = null;
+  await click(button('Retry', doorRow('g-3')));
+  assert.equal(srv.db.get(`g-3|${D1}`).note, 'Not saved yet');
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('559: notes that cannot be read say so and wait; check-in works without them', async () => {
+  const srv = await openNotes({ rows: { [`g-3|${D1}`]: { note: 'There is one' } }, failList: 'timeout' });
+  assert.ok(noteAlert().textContent.includes('Could not load the staff notes. Check-in works as usual.'));
+  assert.equal(noteBox('g-3').disabled, true, 'no typing over a note that was not read');
+  await click(button('Check in', doorRow('g-3')));
+  await click(button(`Check in for ${wdDMon(D1)}`, footer()));
+  assert.ok(doorRow('g-3').classList.contains('done'));
+  srv.failList = null;
+  await click(button('Retry', noteAlert()));
+  assert.equal(noteAlert(), null);
+  assert.deepEqual([noteBox('g-3').value, noteBox('g-3').disabled], ['There is one', false]);
+});
+
+test('559: a database without it: no box, and the rows are as before', async () => {
+  await mount({ role: 'staff' });
+  await openEvent();
+  await openTab('Check-in');
+  assert.equal(callsOf('event_staff_notes_list').length >= 1, true);
+  assert.equal(document.querySelectorAll('.events-checkin-row textarea, .events-staff-note, .with-staff-note, [data-staff-notes-alert]').length, 0);
+  assert.deepEqual(globalThis.__renderErrors, []);
+});

@@ -6,6 +6,7 @@ import {
   EventPlanning, EventRow, EventWebExtras, Guest, GuestGift, PLAN_BADGE_CLASS, VIP_PERKS, doorBadges, extraOf, fmtTime,
   fmtWeekday, guestDay, isVipGuest, loadText, loadTone, normalizeCheckInResult, paymentLabel, paymentTone, planningOf, DayLoad,
 } from './model';
+import { StaffNoteField, StaffNotesAlert, useStaffNotes } from './StaffNotes';
 
 /*
  * The door: pick the day, find the person, tick them in with the day's code.
@@ -30,6 +31,10 @@ import {
  * needs show on their row, from their planning answers. The page reads those
  * at most every 2 minutes while Check-in is open (EventView); a failed read
  * keeps the last badges.
+ *
+ * 559: each row has a Staff notes box beside the actions, one note per guest
+ * and day, saved as it is typed (StaffNotes.tsx). It is no part of a check-in:
+ * nothing in it, Enter included, checks anyone in or changes a code.
  */
 
 type Show = 'all' | 'waiting' | 'in';
@@ -40,6 +45,7 @@ export const CheckInPanel: React.FC<{
   guests: Guest[];
   loads: DayLoad[];
   today: string;
+  currentUserId?: string | null;
   currentUserName: string | null;
   onGuestChange: (g: Guest) => void;
   /** 436: what the event's website adds to each guest (VIP, gift), or null. */
@@ -48,7 +54,7 @@ export const CheckInPanel: React.FC<{
   onExtrasChanged?: () => void;
   /** 436 round 7: the guests' planning answers, or null. */
   planning?: EventPlanning | null;
-}> = ({ event, guests, loads, today, currentUserName, onGuestChange, extras = null, onExtrasChanged, planning = null }) => {
+}> = ({ event, guests, loads, today, currentUserId = null, currentUserName, onGuestChange, extras = null, onExtrasChanged, planning = null }) => {
   const isEventDay = (d: string) => event.days.some(x => x.day === d);
   const [day, setDay] = useState<string>(() => (isEventDay(today) ? today : (event.days[0]?.day ?? '')));
   // Whether someone chose the day by hand; until then it follows today.
@@ -72,6 +78,8 @@ export const CheckInPanel: React.FC<{
   const giftRequest = useRef<Record<string, string>>({});
   const [later, setLater] = useState<Record<string, boolean>>({});
   const [undoGift, setUndoGift] = useState<{ guest: Guest; gift: GuestGift } | null>(null);
+  // 559: kept apart from the rows, by guest and day. `notes` above is the rows' own messages.
+  const { notes: staffNotes, shown: hasStaffNotes } = useStaffNotes(event.id, currentUserId, guests);
   const giftOf = (g: Guest): GuestGift | null => (g.guest_id in given ? given[g.guest_id] : extraOf(extras, g)?.gift ?? null);
 
   // The date moved on (a device left open overnight): follow it, unless a day
@@ -245,6 +253,8 @@ export const CheckInPanel: React.FC<{
         </span>
       </div>
 
+      {hasStaffNotes && <StaffNotesAlert notes={staffNotes} guests={guests} day={day} shownIds={shown.map(g => g.guest_id)} />}
+
       {shown.length === 0 ? (
         <div className="card empty-state">
           <p style={{ fontWeight: 600 }}>{onDay.length === 0 ? 'Nobody is registered for this day' : 'Nobody matches'}</p>
@@ -263,7 +273,7 @@ export const CheckInPanel: React.FC<{
             const choices = extras?.gift_choices ?? [];
             const badges = doorBadges(planningOf(planning, g), event, planning?.hours);
             return (
-              <div key={g.guest_id} className={`events-checkin-row${done ? ' done' : ''}${vip ? ' vip' : ''}`} data-guest={g.guest_id}>
+              <div key={g.guest_id} className={`events-checkin-row${done ? ' done' : ''}${vip ? ' vip' : ''}${hasStaffNotes ? ' with-staff-note' : ''}`} data-guest={g.guest_id}>
                 <div style={{ minWidth: 0 }}>
                   <div className="events-checkin-name">
                     {g.name}
@@ -315,6 +325,7 @@ export const CheckInPanel: React.FC<{
                     </button>
                   )}
                 </div>
+                {hasStaffNotes && <StaffNoteField key={k} notes={staffNotes} guestId={g.guest_id} day={day} name={g.name} />}
                 {vip && gift && (
                   <div className="events-gift" data-gift={gift.gift_id}>
                     <Gift size={14} /> Gift: {gift.product_name}{gift.use_no ? ` · ${gift.use_no}` : ''}
