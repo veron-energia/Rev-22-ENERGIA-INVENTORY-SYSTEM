@@ -4828,6 +4828,8 @@ select pg_temp.check(not has_function_privilege('authenticated', 'public.trg_eve
 select pg_temp.check((select array_agg(p.oid::regprocedure::text order by p.oid::regprocedure::text) from pg_proc p where p.pronamespace = 'public'::regnamespace
                         and (p.proname like 'event\_web\_%' or p.proname like 'event\_vip\_%' or p.proname like 'event\_registration\_%'
                              or p.proname like 'event\_planning\_%')
+                        -- 560 (a seminar's VIP limit), where it is applied, adds two, checked in scripts/events/tests/vip-limit-560.sql.
+                        and p.proname not in ('event_vip_places', 'event_vip_limit_save')
                         and has_function_privilege('authenticated', p.oid, 'execute'))
                      = array['event_planning_list(uuid)', 'event_planning_save(uuid,jsonb,integer,text)', 'event_planning_summary(uuid)',
                              'event_registration_attach(uuid,uuid,text)', 'event_registration_close(uuid,text)',

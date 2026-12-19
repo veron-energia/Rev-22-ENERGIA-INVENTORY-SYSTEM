@@ -12,7 +12,8 @@
 // auth-stub.tsx); ?fail=<rpc name> makes that call fail; ?allow_test=0 stops
 // the website channel accepting Stripe test orders; ?planning=fail makes the
 // guests' answers fail to load (round 7's warning), ?planning=none answers as a
-// database without round 7.
+// database without round 7. ?vip= picks the main event's VIP limit (560): full,
+// over (a payment too many), none (no limit set), or old for a database without it.
 import { PREVIEW_USERS, previewRole } from './auth-stub';
 
 type Day = { day: string; capacity: number | null };
@@ -80,8 +81,8 @@ CUSTOMERS.push(
 // 436: the customer whose phone a website registration also gave (ACMA's fictional mobile range).
 CUSTOMERS.push({ id: 'c-11', full_name: 'Customer Eleven', phone: '+61 491 570 737', email: 'customer11@tests.invalid', notes: null, deleted_at: null });
 
-const isOwnerOrAdmin = role === 'owner';
-const isManager = role === 'owner' || role === 'manager';
+const isOwnerOrAdmin = role === 'owner' || role === 'admin';
+const isManager = isOwnerOrAdmin || role === 'manager';
 const hasStore = (storeId: string) => isOwnerOrAdmin || (ASSIGNED[me.id] ?? []).includes(storeId);
 
 // ── the events ─────────────────────────────────────────────────────────────
@@ -369,6 +370,19 @@ function membership(inv: Inv): { event_id: string; source: 'staff' | 'event_day'
 }
 
 const staffNotes: Record<string, { note: string; version: number; updated_by_name: string | null }> = {};
+// 560: the VIP places, with the rules event_vip_places and event_vip_limit_save have. At the main event one website
+// payment waits for its invoice and one checkout is open; ?vip= picks its limit, three places above those taken if not given.
+const vipMode = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('vip');
+const vipLimits: Record<string, number | null> = {};
+const vipPlaces = (eventId: string) => {
+  const main = eventId === 'ev-open-days';
+  const on_list = guests.filter(g => g.event_id === eventId && g.source === 'ticket' && g.status === 'registered').length;
+  const payments = main ? 1 : 0, checkouts = payments, people = on_list + payments + checkouts;
+  if (!(eventId in vipLimits)) vipLimits[eventId] = !main || vipMode === 'none' ? null : people + (vipMode === 'full' ? 0 : vipMode === 'over' ? -1 : 3);
+  const limit = vipLimits[eventId];
+  return { limit, people, on_list, payments, checkouts, left: limit === null ? null : Math.max(0, limit - people),
+    can_edit: role === 'owner' || role === 'manager' };
+};
 const rpcs: Record<string, (a: any) => unknown> = {
   // As 96 defines it, a Manager is offered every active store, while
   // event_save accepts only stores they work in: picking East Store as the
@@ -840,6 +854,18 @@ const rpcs: Record<string, (a: any) => unknown> = {
 
   // 436 round 7: the guests' planning answers (S1-S4).
   // 559: the staff notes of the Check-in list, versioned as the server's are.
+  event_vip_places: ({ p_event_id }) => { mustRun(findEvent(p_event_id)); return vipPlaces(p_event_id); },
+  event_vip_limit_save: ({ p_event_id, p_limit }) => {
+    if (role !== 'owner' && role !== 'manager') refuse('Your role cannot do this.');
+    mustRun(findEvent(p_event_id));
+    if (p_limit !== null && !(p_limit >= 1 && p_limit <= 10000)) refuse('The VIP limit is a whole number of people, from 1 to 10,000');
+    const now = vipPlaces(p_event_id);
+    if (p_limit !== null && p_limit !== now.limit && (p_limit < now.on_list || (p_limit < now.people && p_limit <= (now.limit ?? p_limit)))) {
+      refuse(`There are ${now.people} VIP people already (${now.on_list} on the guest list, and ${now.people - now.on_list} on website payments or checkouts), so the limit cannot be ${p_limit}`);
+    }
+    vipLimits[p_event_id] = p_limit;
+    return vipPlaces(p_event_id);
+  },
   event_staff_notes_list: () => Object.entries(staffNotes).map(([k, n]) => ({ guest_id: k.split('|')[0], day: k.split('|')[1], ...n })),
   event_staff_note_save: ({ p_guest_id, p_day, p_note, p_version }) => {
     const k = `${p_guest_id}|${p_day}`;
@@ -987,12 +1013,13 @@ const planningMode = new URLSearchParams(typeof location === 'undefined' ? '' : 
 function rpc(name: string, args: any = {}) {
   return delay().then(() => {
     if (failing.has(name)) return { data: null, error: { message: `Preview: ${name} failed` } };
+    if (vipMode === 'old' && ['event_vip_places', 'event_vip_limit_save'].includes(name)) return { data: null, error: { message: 'Could not find the function', code: 'PGRST202' } };
     if (name.startsWith('event_planning_') && planningMode === 'none') return { data: null, error: { message: 'Could not find the function', code: 'PGRST202' } };
     if (name === 'event_planning_list' && planningMode === 'fail') return { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } };
     const fn = rpcs[name];
     if (!fn) return { data: null, error: { message: `The preview has no ${name}` } };
     try { return { data: clone(fn(args)), error: null }; }
-    catch (e) { if (e instanceof Refused) return { data: null, error: { message: e.message } }; throw e; }
+    catch (e) { if (e instanceof Refused) return { data: null, error: { message: e.message, code: 'P0001' } }; throw e; }
   });
 }
 

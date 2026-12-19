@@ -62,6 +62,8 @@ function rpcData(name: string, a: any): any {
     case 'my_assigned_stores': return [{ store_id: 'st-van', store_name: 'Preview Van & Roadshow' }];
     case 'customer_search': return tables.customers;
     case 'event_ticket_options_for_sale': return optionsFor(a?.p_business_date ?? '2026-10-05');
+    // 560: one VIP place left of ten; the preview does not refuse a save.
+    case 'event_vip_places': return { limit: 10, people: 9, on_list: 9, payments: 0, checkouts: 0, left: 1, can_edit: true };
     case 'events_list': return [{ id: EVENT.id, name: EVENT.name }];
     case 'invoice_events': return (a?.p_invoice_ids ?? []).filter((id: string) =>
       tables.invoice_items.some(it => it.invoice_id === id && it.line_kind === 'event_ticket'))

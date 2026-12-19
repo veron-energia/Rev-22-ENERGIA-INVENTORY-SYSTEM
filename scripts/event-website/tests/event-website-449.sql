@@ -320,9 +320,11 @@ select pg_temp.check((select count(*) from pg_proc p where p.pronamespace = 'pub
                         and (p.proname like 'event\_web\_%' or p.proname like 'event\_vip\_%' or p.proname like 'event\_registration\_%')
                         and has_function_privilege('authenticated', p.oid, 'execute'))
                      -- 526 (security audit of 17 Nov 2026, L11), where it is applied, gave the page one more: event_web_vip_link.
+                     -- 560 (a seminar's VIP limit), where it is applied, two more: event_vip_places and event_vip_limit_save.
                      = 17 + (to_regprocedure('public.event_web_vip_link(uuid,uuid)') is not null)::int
+                       + 2 * (to_regprocedure('public.event_vip_limit_save(uuid,integer)') is not null)::int
     and to_regprocedure('public.event_registration_put_back(uuid,text)') is null,
-  'G5 no new function: the page reaches the same 17 event_web / event_vip / event_registration functions as before (Put back is Restore; 18 with 526''s VIP link)');
+  'G5 no new function: the page reaches the same 17 event_web / event_vip / event_registration functions as before (Put back is Restore; 18 with 526''s VIP link, 20 with 560''s two)');
 select pg_temp.check((select count(*) from public.event_registration_people
                        where signed_up_again_at is not null or signed_up_again_days is not null or signed_up_again_resolved_at is not null) = 0,
   'G6 nothing is held before anyone signs up again (449 fills nothing)');

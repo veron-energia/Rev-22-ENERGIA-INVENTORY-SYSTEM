@@ -49,6 +49,14 @@
 .events-chip-full { background: var(--warning-light); border-color: #fde68a; color: #92400e; }
 .events-chip-over { background: var(--danger-light); border-color: #fecaca; color: var(--danger); }
 .events-chip-price { background: var(--primary-light); border-color: transparent; color: var(--primary-hover); }
+/* 560: the event's VIP places, and the box the limit is typed in (16px, so iOS does not zoom on focus). */
+.events-vip-places { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.events-vip-places .events-chips { align-items: center; }
+.events-vip-places .events-chip { white-space: normal; }
+.events-line .events-vip-places .btn svg { margin-top: 0; color: inherit; }
+.events-vip-limit-box { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding-left: 12px; }
+.events-scope .events-vip-limit-box label { margin-bottom: 0; }
+.events-scope .events-vip-limit-box input { width: 110px; font-size: 16px; }
 
 /* Event view */
 .events-back { margin-bottom: 14px; }

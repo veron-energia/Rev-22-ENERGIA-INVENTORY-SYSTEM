@@ -81,7 +81,7 @@ export const VIP_ORDER_COLUMNS: ExcelColumn<VipOrder>[] = [
 
 export const VipOrdersSection: React.FC<{
   event: EventRow;
-  /** Invoices were made: the guest list changes. */
+  /** Invoices were made, or an order was set aside or taken up again: the guest list and the VIP places change. */
   onInvoiced: () => void;
   /** Whether the event has website settings, once known (the channel part can hide then). */
   onLoaded?: (hasSettings: boolean) => void;
@@ -177,6 +177,9 @@ export const VipOrdersSection: React.FC<{
     const { error } = await supabase.rpc('event_vip_order_dismiss', { p_order_id: o.id, p_reason: reason, p_dismiss: dismiss });
     setBusyId(null);
     if (error) return error.message;
+    // The guest list and To match say "Online payment started, not paid" until they are read again; and (560) the order
+    // gave up or took back its VIP places.
+    onInvoiced();
     await load();
     return null;
   };
@@ -185,6 +188,7 @@ export const VipOrdersSection: React.FC<{
     const { error } = await supabase.rpc('event_vip_order_close_refunded', { p_order_id: o.id, p_reason: reason, p_close: close });
     setBusyId(null);
     if (error) return error.message;
+    onInvoiced(); // 560: the order gave up or took back its VIP places
     await load();
     return null;
   };
@@ -192,11 +196,7 @@ export const VipOrdersSection: React.FC<{
   // 444: closing an unpaid checkout is event_vip_order_dismiss on it (the server checks nothing was paid).
   const closeCheckout = async (o: VipOrder, reason: string): Promise<string | null> => {
     const f = await setDismissed(o, true, reason);
-    if (!f) {
-      setNotice(`${o.order_id}'s unpaid checkout is closed. If HitPay reports a payment for it later, it waits here to be refunded.`);
-      // The guest list and To match say "Online payment started, not paid" until they are read again.
-      onInvoiced();
-    }
+    if (!f) setNotice(`${o.order_id}'s unpaid checkout is closed. If HitPay reports a payment for it later, it waits here to be refunded.`);
     return f;
   };
   const reopen = async (o: VipOrder) => { const f = await setClosed(o, false, null); if (f) setErr(f); };

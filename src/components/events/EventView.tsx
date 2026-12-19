@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { isManagerOrAbove } from '../../types';
+import { isManagerOrAbove, isOwnerOrManager } from '../../types';
 import { Modal, ReasonModal } from '../ui';
 import QRCodeCard from '../QRCodeCard';
 import { GuestsTab } from './GuestsTab';
@@ -14,6 +14,7 @@ import { SalesTab } from './SalesTab';
 import { WebOrdersTab } from './WebOrdersTab';
 import { WebsiteTab } from './WebsiteTab';
 import { PlanningTab } from './PlanningTab';
+import { VipPlacesLine, useVipPlaces } from './VipPlaces';
 import { GuestSaved } from './GuestModal';
 import {
   EventPlanning, EventRow, EventWebExtras, Guest, PlanningState, STATUS_BADGE, StaffOption, dayLoads, eventStatus, fmtDate,
@@ -77,6 +78,9 @@ export const EventView: React.FC<{
     if (error.code === 'PGRST202' || error.code === '42883') { setExtras(null); setExtrasErr(null); return; }
     setExtrasErr(`Could not load the website details (VIP, To match, gifts); showing what was loaded before. ${error.message}`);
   }, [event.id]);
+  // 560: the event's VIP places and their limit, read with the guest list.
+  const vip = useVipPlaces(event.id);
+  const { load: loadVip } = vip;
 
   // 436 round 7: the guests' planning answers (food, allergies, timing, talks,
   // access, how heard, question), merged by guest id as the extras are. A
@@ -131,10 +135,11 @@ export const EventView: React.FC<{
       setErr(null);
       setGuests((Array.isArray(data) ? data : []).map(normalizeGuest));
       void loadExtras();
+      void loadVip();
       if (planningDue()) void loadPlanning();
       return;
     }
-  }, [event.id, loadExtras, loadPlanning]);
+  }, [event.id, loadExtras, loadVip, loadPlanning]);
   useEffect(() => { void loadGuests(); }, [loadGuests]);
 
   // 415: the door list follows the other door devices while Check-in is open:
@@ -264,6 +269,8 @@ export const EventView: React.FC<{
             })}
           </div>
         </div>
+        <VipPlacesLine event={event} vip={vip} mayEdit={isOwnerOrManager(profile?.role)} ended={status === 'ended'}
+          onSaved={text => setNotice({ tone: 'info', text })} />
         {event.early_bird_until && event.early_bird_percent != null && (
           <div className="events-sub">
             Early bird: {event.early_bird_percent}% off per person on invoices dated on or before {fmtDate(event.early_bird_until)}.

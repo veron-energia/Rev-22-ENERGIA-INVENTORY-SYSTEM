@@ -45,6 +45,7 @@ import { copyMoneyRows, officeNoteLines, focCopyNote, priceOverrideCopyNote, pro
 import { correctionFingerprint, REVIEW_AGAIN_MESSAGE } from '../lib/invoices/correctionReview';
 import { withRentalDueBack, blankDueBackHint, correctionRentalNote, RENTAL_FOLLOWS_HINT, correctionSpecialNote, SPECIAL_FOLLOWS_HINT } from '../lib/special/rentalFollows';
 import { InvoiceSearchSelect } from '../components/invoices/InvoiceSearchSelect';
+import { TicketVipPlaces } from '../components/events/VipPlaces';
 import { PaymentQrPopup, PaymentQrLineAction } from '../components/invoices/PaymentQrPopup';
 import { paymentQrFor } from '../lib/invoices/paymentQr.mjs';
 import '../components/invoices/invoice-controls.css';
@@ -4527,6 +4528,9 @@ const InvoicesPage: React.FC = () => {
                         const savedDays = originalDrafts.find(x => x.invoice_item_id && x.invoice_item_id === line.invoice_item_id)?.event_days ?? [];
                         const addingOn = (day: string) => people.filter(a => !a.guest_id || !savedDays.includes(day)).length;
                         const full = o.days.filter(d => days.includes(d.day) && d.capacity != null && d.registered + addingOn(d.day) > d.capacity);
+                        // 560: the people the whole invoice adds to this event. One taken off makes room for one put on.
+                        const atEvent = (ls: LineDraft[]) => ls.filter(x => x.kind === 'event_ticket' && ticketOption(x.event_ticket_option_id)?.event_id === o.event_id)
+                          .reduce((n, x) => n + (x.attendees ?? []).length, 0);
                         return (
                           <div className="invoice-choice-group" style={{ marginLeft: 28, marginTop: 6, marginBottom: 6 }}>
                             {chooseDays ? (
@@ -4557,6 +4561,7 @@ const InvoicesPage: React.FC = () => {
                                 Over capacity: {full.map(d => `${shortDay(d.day)} (${d.registered + addingOn(d.day)} of ${d.capacity})`).join(', ')}. You can still sell the ticket.
                               </div>
                             )}
+                            <TicketVipPlaces key={o.event_id} eventId={o.event_id} adding={atEvent(cLines) - atEvent(originalDrafts)} readAgain={cErr} />
                             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
                               {people.length} {people.length === 1 ? 'person' : 'people'} — name every person
                               {o.early_bird && o.early_bird_until && line.unit_price === undefined && (

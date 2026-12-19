@@ -951,6 +951,79 @@ export function vipLink(siteUrl: string | null | undefined, token: string | null
   return `${siteUrl.replace(/\/+$/, '')}/vip/${token}`;
 }
 
+// ── 560: an event's VIP places and their limit ─────────────────────────────
+
+/**
+ * What event_vip_places answers: the people holding a VIP place at an event,
+ * and the most it takes. A person is one place whatever days they come on;
+ * free guests take none. It is the staff's own count: the website is told only
+ * that VIP is off sale.
+ */
+export interface VipPlaces {
+  /** The most VIP people, or null for no limit. */
+  limit: number | null;
+  /** Everyone holding a place: the three below together. */
+  people: number;
+  /** On the guest list with a ticket, paid or not. */
+  on_list: number;
+  /** With a website payment waiting for its invoice. */
+  payments: number;
+  /** In a website checkout that is open now. */
+  checkouts: number;
+  /** Places left, or null without a limit. */
+  left: number | null;
+  /** The server lets this person change the limit: an Owner or Manager. */
+  can_edit: boolean;
+}
+export function normalizeVipPlaces(v: any): VipPlaces | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const limit = numOrNull(v.limit);
+  const people = num(v.people);
+  return {
+    limit, people, on_list: num(v.on_list), payments: num(v.payments), checkouts: num(v.checkouts),
+    left: limit === null ? null : Math.max(0, limit - people), can_edit: !!v.can_edit,
+  };
+}
+
+const vipPeople = (n: number) => `${n} VIP ${n === 1 ? 'person' : 'people'}`;
+/** "VIP places: 7 of 10 taken · 3 left" */
+export function vipPlacesText(p: VipPlaces): string {
+  if (p.limit === null) return `VIP places: no limit · ${vipPeople(p.people)}`;
+  const over = p.people - p.limit;
+  return `VIP places: ${p.people} of ${p.limit} taken · ${over > 0 ? `${over} over the limit` : over === 0 ? 'full' : `${p.left} left`}`;
+}
+/** Who holds the places, once the website holds any: "7 on the guest list, 1 with a website payment waiting". */
+export function vipPlacesHeldText(p: VipPlaces): string | null {
+  if (!p.payments && !p.checkouts) return null;
+  return [`${p.on_list} on the guest list`, p.payments ? `${p.payments} with a website payment waiting` : '',
+    p.checkouts ? `${p.checkouts} paying on the website now` : ''].filter(Boolean).join(', ');
+}
+
+export const VIP_LIMIT_MAX = 10000;
+/**
+ * The lowest VIP limit that can be saved now, as event_vip_limit_save has it:
+ * not below the people on the guest list, nor lowered below everyone who holds
+ * a place. With more payments waiting than places, the limit may be raised
+ * part of the way towards them.
+ */
+export const vipLimitLowest = (p: VipPlaces): number =>
+  Math.max(1, p.on_list, p.limit !== null && p.people > p.limit ? p.limit + 1 : p.people);
+/** What is wrong with a VIP limit as typed, or null: the rules event_vip_limit_save applies. */
+export function vipLimitProblem(typed: string, p: VipPlaces): string | null {
+  const text = typed.trim();
+  if (!text) return 'Enter the most VIP people the event takes, or choose No limit.';
+  const n = Number(text);
+  if (!/^\d+$/.test(text) || n < 1 || n > VIP_LIMIT_MAX) return 'The VIP limit is a whole number of people, from 1 to 10,000.';
+  if (n === p.limit) return `The VIP limit is ${n} already.`;
+  const lowest = vipLimitLowest(p);
+  if (n < lowest) {
+    const held = vipPlacesHeldText(p);
+    return `There ${p.people === 1 ? 'is' : 'are'} ${vipPeople(p.people)} already${held ? ` (${held})` : ''}, so the limit cannot be ${n}. `
+      + `The lowest it can be now is ${lowest}.`;
+  }
+  return null;
+}
+
 // The Website tab (event_web_settings_get).
 export interface WebSettings {
   event_id: string; code: string; mode: WebOrderMode; venue: string | null;
