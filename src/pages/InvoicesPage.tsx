@@ -14,7 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import DocumentLinksPanel from '../components/DocumentLinksPanel';
 import {
   Invoice, InvoiceItem, InvoicePayment, Store, Product,
-  PaymentMethod, StoreProductPrice, InvoiceStatus, INVOICE_STATUS_LABELS, Voucher, Promotion, PromotionChoiceGroup, PromotionChoiceOption, isOwnerOrManager, isOwner, Profile, SERVICE_STAFF_ROLES,
+  PaymentMethod, StoreProductPrice, InvoiceStatus, INVOICE_STATUS_LABELS, Voucher, Promotion, PromotionChoiceGroup, PromotionChoiceOption, isOwnerOrManager, isOwner, Profile, SERVICE_STAFF_ROLES, ROLE_LABELS,
   VOUCHER_CATEGORY_LABELS, BIRTHDAY_RULE_LABELS } from '../types';
 import { DISCOUNT_CHOICE_LABELS, discountChoicesFor, voucherCategory, isVoucherChoice, lineMoney, invoiceTotals,
   lineDiscountPayload, lineDiscountProblem, restoreLineDiscount, switchDiscount, withQuantity, printedLineDiscount, birthdayProblem, formatPercent,
@@ -230,6 +230,8 @@ const InvoicesPage: React.FC = () => {
   const [therapyServices, setTherapyServices] = useState<any[]>([]);
   const [therapyServiceStores, setTherapyServiceStores] = useState<any[]>([]);
   const [cServiceStaff, setCServiceStaff] = useState<string[]>([]);
+  // 562: who is on Served by of the invoice being corrected, as saved.
+  const [cSavedStaff, setCSavedStaff] = useState<{ id: string; name: string }[]>([]);
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [prices, setPrices] = useState<StoreProductPrice[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1075,7 +1077,7 @@ const InvoicesPage: React.FC = () => {
     setOriginalDrafts([]); setAffTouched(false); setCAffiliate(''); setCorrectionPreview(null); setBenefitAction(''); setPayEdits({}); setPaymentsBeforeEdit([]); setStatusBeforeEdit(''); setCCreatedBy(''); setCreatedByBeforeEdit('');
     correctionReviewedRef.current = null; setCorrectionNotice(null);
     setCLines([{ kind: 'product', product_id: '', voucher_id: '', promotion_id: '', quantity: 1, line_voucher_id: '', selections: {} }]); setCDiscount(0);
-    setCDiscountVoucher(''); setCServiceStaff([]); setCErr(null);
+    setCDiscountVoucher(''); setCServiceStaff([]); setCSavedStaff([]); setCErr(null);
     setCDiscountReason(''); setDiscountReasonErr(null); setDiscountBeforeEdit(0);
     setEditConflict(null); editBaseRef.current = null;
     setKeptTicketOptions([]);
@@ -1667,7 +1669,7 @@ const InvoicesPage: React.FC = () => {
     setCDiscountReason(String((detail as any).manual_discount_reason ?? ''));
     setDiscountReasonErr(null);
     setDiscountBeforeEdit(Number((detail as any).manual_discount ?? 0));
-    setCServiceStaff(detailServiceStaff);
+    setCServiceStaff(detailServiceStaff); setCSavedStaff(servedBy());
     setEditingInvoiceId(detail.id);
     // 457: as the server decides it (correct_invoice): a once-settled
     // (locked) invoice, a refund top-up and an exchange's replacement invoice
@@ -2252,6 +2254,13 @@ const InvoicesPage: React.FC = () => {
 
   const canExport = isOwnerOrManager(profile?.role);
   const serviceStaffOptions = useMemo(() => profiles.filter(p => SERVICE_STAFF_ROLES.includes(p.role)), [profiles]);
+  // 562: someone on the invoice being corrected who could not be chosen for a new one: their login is off, or
+  // their role has changed. The form sends everyone ticked, so without a chip they could not be unticked.
+  const servedByFormer = useMemo(() => (profiles.length ? cSavedStaff : []).filter(s => !serviceStaffOptions.some(p => p.id === s.id)).map(s => {
+    const now = profiles.find(p => p.id === s.id);
+    return { ...s, note: now ? ` (now ${ROLE_LABELS[now.role]})` : ' (former staff)' };
+  }), [cSavedStaff, serviceStaffOptions, profiles]);
+  const formerTakenOff = servedByFormer.filter(s => !cServiceStaff.includes(s.id));
   const effectiveStore = isStaff
     ? (staffMustChooseStore ? cStore : (cStore || assignedStoreId || myStores[0]?.store_id || ''))
     : cStore;
@@ -4064,17 +4073,18 @@ const InvoicesPage: React.FC = () => {
                 <label>Served by <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>— select everyone who served this customer (Owner / Manager / Staff)</span></label>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                   {serviceStaffOptions.length === 0 && <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>No eligible staff found.</span>}
-                  {serviceStaffOptions.map(s => {
+                  {[...serviceStaffOptions.map(p => ({ id: p.id, name: p.full_name, note: '' })), ...servedByFormer].map(s => {
                     const on = cServiceStaff.includes(s.id);
                     return (
                       <button key={s.id} type="button"
                         className={`btn btn-sm ${on ? 'btn-primary' : 'btn-secondary'}`}
                         onClick={() => setCServiceStaff(prev => on ? prev.filter(x => x !== s.id) : [...prev, s.id])}>
-                        {on ? '✓ ' : ''}{s.full_name}
+                        {on ? '✓ ' : ''}{s.name}{s.note}
                       </button>
                     );
                   })}
                 </div>
+                {formerTakenOff.length > 0 && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>Once you save without {formerTakenOff.map(s => s.name).join(' and ')}, they cannot be added to this invoice again.</div>}
                 {cServiceStaff.length > 0 && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>Staff commission will be split equally among {cServiceStaff.length} selected once the invoice is paid.</div>}
               </div>
             )}
