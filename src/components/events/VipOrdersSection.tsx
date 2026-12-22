@@ -10,7 +10,7 @@ import {
   WEB_ORDER_MODE_LABELS, alreadyVipConfirmText, alreadyVipText, fmtDate, fmtDateTime, money, normalizeVipDoubles,
   normalizeVipOrderList, sgStamp, slug, vipCheckoutText, vipOrderAlreadyVip, vipOrderCanClose,
   vipOrderCanDismiss, vipOrderCanInvoice, vipOrderCanRestore, vipOrderCheckoutClosed, vipOrderClosedRefunded, vipOrderRefundOpen,
-  vipCheckoutGroupText, vipOrderUnpaidCheckout,
+  vipCheckoutGroupText, vipOrderUnpaidCheckout, vipOrderGetsVip, vipOrderHasEntry, vipOrderTicketCounts, vipPersonTicketText,
 } from './model';
 
 /*
@@ -41,6 +41,10 @@ import {
  * (the Guests tab's list of customers holding two) says "Already VIP on INV-…: if it is the same money, Dismiss this
  * order", and Create invoices asks for a tick ("the money arrived twice") before recording a second payment. When that
  * list cannot be read, Create invoices says it could not check.
+ *
+ * 564: an order can also buy the entry fee (a Standard ticket) or a VIP upgrade, for each person. Then the section is
+ * called Website payments, each person shows their ticket and amount, and the sentences name the real tickets.
+ * An event whose website takes no entry fee, with only VIP orders, is as before.
  */
 
 type Filter = 'current' | 'waiting' | 'all';
@@ -69,6 +73,7 @@ export const VIP_ORDER_COLUMNS: ExcelColumn<VipOrder>[] = [
   { header: 'Payer email', value: o => o.payer_email ?? '' },
   { header: 'Payer phone', value: o => o.payer_phone ?? '' },
   { header: 'People', value: o => o.people.map(p => p.name).join(', ') },
+  { header: 'Tickets', value: o => o.people.map(p => vipPersonTicketText(p)).join(', ') },
   { header: 'Total S$', value: o => o.amount_total },
   { header: 'Paid S$', value: o => o.amount_paid },
   { header: 'Paid at / on', value: o => (o.provider === 'hitpay' ? sgStamp(o.paid_at) : o.paid_on ?? '') },
@@ -85,7 +90,9 @@ export const VipOrdersSection: React.FC<{
   onInvoiced: () => void;
   /** Whether the event has website settings, once known (the channel part can hide then). */
   onLoaded?: (hasSettings: boolean) => void;
-}> = ({ event, onInvoiced, onLoaded }) => {
+  /** 564: the event's website takes the entry fee at sign-up. */
+  takesEntry?: boolean;
+}> = ({ event, onInvoiced, onLoaded, takesEntry = false }) => {
   const { profile } = useAuth();
   const canCloseRole = isOwnerOrManager(profile?.role);
   const [list, setList] = useState<VipOrderList | null>(null);
@@ -201,6 +208,9 @@ export const VipOrdersSection: React.FC<{
   };
   const reopen = async (o: VipOrder) => { const f = await setClosed(o, false, null); if (f) setErr(f); };
 
+  // 564: any ticket but a plain VIP, or a website that takes the entry fee: these are payments, not only VIP orders.
+  const payments = takesEntry || orders.some(vipOrderHasEntry);
+  const title = payments ? 'Website payments' : 'VIP orders';
   const waiting = orders.filter(vipOrderCanInvoice).length;
   const refunds = orders.filter(vipOrderRefundOpen).length;
 
@@ -209,17 +219,17 @@ export const VipOrdersSection: React.FC<{
       <div className="card events-web-head">
         <div className="events-head-top">
           <div className="events-web-mode">
-            <Crown size={16} /><strong>VIP orders</strong>
+            <Crown size={16} /><strong>{title}</strong>
             <span className={WEB_ORDER_MODE_BADGE[s.mode]}>Website: {WEB_ORDER_MODE_LABELS[s.mode]}</span>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <select value={filter} onChange={e => setFilter(e.target.value as Filter)} aria-label="VIP order status">
+            <select value={filter} onChange={e => setFilter(e.target.value as Filter)} aria-label={payments ? 'Website payment status' : 'VIP order status'}>
               {FILTERS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
             </select>
             <button className="btn btn-secondary btn-sm" onClick={() => void load()}>
               <RefreshCw size={13} className={loading ? 'spin' : ''} /> Refresh
             </button>
-            <ExcelExportButton rows={orders} columns={VIP_ORDER_COLUMNS} filename={`vip-orders-${slug(event.name)}`} sheetName="VIP orders" />
+            <ExcelExportButton rows={orders} columns={VIP_ORDER_COLUMNS} filename={`${payments ? 'website-payments' : 'vip-orders'}-${slug(event.name)}`} sheetName={title} />
           </div>
         </div>
         <div className="events-sub">
@@ -233,7 +243,7 @@ export const VipOrdersSection: React.FC<{
       <div className="card">
         <div className="table-wrap">
           {rows.length === 0 ? (
-            <div className="empty-state"><p style={{ fontWeight: 600 }}>{orders.length ? 'No VIP order matches' : 'No VIP orders yet'}</p></div>
+            <div className="empty-state"><p style={{ fontWeight: 600 }}>{orders.length ? (payments ? 'No website payment matches' : 'No VIP order matches') : (payments ? 'No website payments yet' : 'No VIP orders yet')}</p></div>
           ) : (
             <table className="events-table events-vip-table">
               <thead>
@@ -256,13 +266,14 @@ export const VipOrdersSection: React.FC<{
                           {p.match === 'held'
                             ? <span className="badge badge-danger" title="Link them to a customer on the Guests tab first">To match</span>
                             : p.customer_name ? <span className="events-sub">({p.customer_name})</span> : null}
+                          {vipOrderHasEntry(o) && <span className="events-sub" data-person-ticket> · {vipPersonTicketText(p)}</span>}
                           {p.invoice_no && <span className="events-sub"> · {p.invoice_no}{p.invoice_status && ['cancelled', 'refunded'].includes(p.invoice_status) ? ` (${p.invoice_status})` : ''}</span>}
                         </div>
                       ))}
                     </td>
                     <td className="events-num">
                       {money(o.amount_total)}
-                      {o.quantity > 1 && <div className="events-sub">{o.quantity} × {money(o.unit_amount)}</div>}
+                      {o.quantity > 1 && !vipOrderHasEntry(o) && <div className="events-sub">{o.quantity} × {money(o.unit_amount)}</div>}
                       {o.amount_paid != null && o.amount_paid !== o.amount_total && <div className="events-sub">paid {money(o.amount_paid)}</div>}
                     </td>
                     <td>
@@ -360,7 +371,7 @@ export const VipOrdersSection: React.FC<{
             ) : amountDiffers(confirming) ? (
               <>
                 <div data-amount-differs>
-                  Expected {money(confirming.amount_total)} ({confirming.quantity} × {money(confirming.unit_amount)}) · the buyer typed{' '}
+                  Expected {money(confirming.amount_total)} ({vipOrderHasEntry(confirming) ? vipOrderTicketCounts(confirming) : `${confirming.quantity} × ${money(confirming.unit_amount)}`}) · the buyer typed{' '}
                   {confirming.amount_paid == null ? 'no amount' : money(confirming.amount_paid)}, by {VIP_PROVIDER_LABELS[confirming.provider]}
                   {confirming.reference ? `, reference ${confirming.reference}` : ''}{confirming.paid_on ? `, on ${fmtDate(confirming.paid_on)}` : ''}.
                   Check the bank statement for what really arrived.
@@ -375,8 +386,11 @@ export const VipOrdersSection: React.FC<{
                   <div className="events-sub">Only an Owner or Manager can enter the amount that arrived.</div>
                 )}
                 <div className="events-sub">
-                  If what arrived is not {confirming.quantity} × {money(confirming.unit_amount)}, nothing is invoiced: dismiss this order and
-                  send the VIP link again for the people actually paid for.
+                  {vipOrderHasEntry(confirming)
+                    ? <>If what arrived is not {money(confirming.amount_total)}, nothing is invoiced: dismiss this order and
+                      send the person&apos;s own link again for the people actually paid for.</>
+                    : <>If what arrived is not {confirming.quantity} × {money(confirming.unit_amount)}, nothing is invoiced: dismiss this order and
+                      send the VIP link again for the people actually paid for.</>}
                 </div>
                 {confirmErr && <div className="alert alert-danger" role="alert"><span>⚠</span><div>{confirmErr}</div></div>}
               </>
@@ -385,9 +399,13 @@ export const VipOrdersSection: React.FC<{
                 {confirming.reference ? `, reference ${confirming.reference}` : ''}{confirming.paid_on ? `, on ${fmtDate(confirming.paid_on)}` : ''}?
                 Check the bank statement first.</div>
             )}
-            <div className="events-sub">
-              One invoice per person ({confirming.quantity}), each {money(confirming.unit_amount)} paid by {methodName(confirming) ?? 'the website\'s method'},
-              with the VIP vouchers on each person's own account.
+            <div className="events-sub" data-invoice-plan>
+              {vipOrderHasEntry(confirming)
+                ? <>One invoice per person ({confirming.quantity}), paid by {methodName(confirming) ?? 'the website\'s method'}:{' '}
+                  {confirming.people.map(p => `${p.name} ${vipPersonTicketText(p)}`).join(', ')}
+                  {vipOrderGetsVip(confirming) ? '. The VIP vouchers go on each VIP person\'s own account.' : '.'}</>
+                : <>One invoice per person ({confirming.quantity}), each {money(confirming.unit_amount)} paid by {methodName(confirming) ?? 'the website\'s method'},
+                  with the VIP vouchers on each person's own account.</>}
             </div>
           </div>
         </Modal>

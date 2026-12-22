@@ -742,6 +742,10 @@ export interface RegistrationHold {
   affiliate_name: string | null;
   /** 449: taken off the list and signed up again (reason signed_up_again; on a To match entry too), else null. */
   signed_up_again: SignedUpAgain | null;
+  /** 564: what their waiting payment buys ('standard': the entry fee alone), else null. */
+  payment_ticket: EntryTicket | null;
+  /** 564: on the guest list while they wait. False for someone whose entry fee was taken online; true before 564. */
+  on_list: boolean;
 }
 export interface GiftChoice { product_id: string; name: string; stock: number; }
 export interface EventWebExtras {
@@ -821,6 +825,8 @@ export function normalizeWebExtras(v: any): EventWebExtras {
       // 449: absent before 449; a signed_up_again entry from a server that sent no details still gets them (empty).
       signed_up_again: normalizeSignedUpAgain(h?.signed_up_again)
         ?? (h?.reason === 'signed_up_again' ? { held_at: str(h?.held_at), days: [], removed_reason: null, removed_at: null } : null),
+      // 564: absent before 564.
+      payment_ticket: entryTicket(h?.payment_ticket), on_list: h?.on_list !== false,
     })).filter(h => h.person_id),
     gift_choices: arr(v?.gift_choices).map(c => ({ product_id: String(c?.product_id ?? ''), name: String(c?.name ?? ''), stock: num(c?.stock) }))
       .filter(c => c.product_id),
@@ -868,11 +874,13 @@ export function vipHeldText(vips: VipHeld[]): string {
  * paid (until HH:MM)" for a checkout left unpaid; nothing for one that expired. Before 444 the server could not tell
  * them apart, so its vip_waiting says "VIP payment waiting" as it did.
  */
-export function holdVipBadge(h: Pick<RegistrationHold, 'vip_waiting' | 'vip_payment' | 'vip_checkout' | 'vip_checkout_known'>):
+export function holdVipBadge(h: Pick<RegistrationHold, 'vip_waiting' | 'vip_payment' | 'vip_checkout' | 'vip_checkout_known'> & { payment_ticket?: EntryTicket | null }):
   { kind: 'payment' | 'checkout'; text: string } | null {
-  if (h.vip_payment) return { kind: 'payment', text: 'VIP payment waiting' };
+  // 564: a payment that buys the entry only is "Entry payment waiting".
+  const paying = h.payment_ticket === 'standard' ? 'Entry payment waiting' : 'VIP payment waiting';
+  if (h.vip_payment) return { kind: 'payment', text: paying };
   if (h.vip_checkout) return { kind: 'checkout', text: vipCheckoutText(h.vip_checkout)! };
-  if (!h.vip_checkout_known && h.vip_waiting) return { kind: 'payment', text: 'VIP payment waiting' };
+  if (!h.vip_checkout_known && h.vip_waiting) return { kind: 'payment', text: paying };
   return null;
 }
 /** A To match candidate already on this event's guest list: "Already a guest: <days> · VIP paid (INV-…)". */
@@ -1062,6 +1070,73 @@ export function normalizeEventEntry(v: any): EventEntry | null {
     web_again: byGuest(v.web_again, r => ({ at: str(r.at), days: arr(r.days).map(d => dateOnly(d) ?? '').filter(Boolean).sort() })),
   };
 }
+// ── 564: free or paid entry as a setting ────────────────────────────────────
+/** What a person on a website payment buys: the entry fee, the full VIP price, or the VIP upgrade. */
+export type EntryTicket = 'standard' | 'vip' | 'upgrade';
+function entryTicket(v: unknown): EntryTicket | null { return v === 'standard' || v === 'vip' || v === 'upgrade' ? v : null; }
+export const ENTRY_TICKET_LABELS: Record<EntryTicket, string> = { standard: 'Standard', vip: 'VIP', upgrade: 'VIP upgrade' };
+/** Someone who signed up on the website and has not paid, so is not on the guest list. */
+export interface EntryUnpaid {
+  person_id: string; name: string; phone: string | null; email: string | null; days: string[]; signed_up_at: string | null;
+  vip_wanted: boolean;
+  /** 'pending': an online payment page is open now (with nothing waiting). */
+  entry: 'unpaid' | 'pending';
+  /** Money or a transfer of theirs waits on Website orders. */
+  waiting: VipProvider | null;
+}
+/** What event_entry answers about the setting itself (564): free or paid, whether the website takes the fee, and who is still to pay. */
+export interface EntrySetting {
+  paid: boolean; website: boolean; can_set: boolean;
+  /** Why the entry cannot be made paid now, else null. */
+  set_problem: string | null;
+  vip_price: number | null; standard_price: number | null; unpaid: EntryUnpaid[];
+}
+/** Null for a database without 564 (the answer has none of its keys): then the page is as before. */
+export function normalizeEntrySetting(v: any): EntrySetting | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.can_set !== 'boolean' || !Array.isArray(v.unpaid)) return null;
+  const paid = v.paid_entry === true;
+  return {
+    paid, website: v.website === true, can_set: v.can_set, set_problem: str(v.set_problem),
+    vip_price: numOrNull(v.vip_price), standard_price: paid ? numOrNull(v.standard_price) : null,
+    unpaid: arr(v.unpaid).filter(u => u?.person_id).map(u => ({
+      person_id: String(u.person_id), name: String(u.name ?? ''), phone: str(u.phone), email: str(u.email),
+      days: arr(u.days).map(d => dateOnly(d) ?? '').filter(Boolean), signed_up_at: str(u.signed_up_at), vip_wanted: u.vip_wanted === true,
+      entry: u.entry === 'pending' ? 'pending' as const : 'unpaid' as const, waiting: vipProvider(u.waiting),
+    })),
+  };
+}
+const cents = (n: number) => Math.round(n * 100);
+/** An entry price as typed, in cents, or null when it is not dollars and cents. */
+export function entryPriceCents(typed: string): number | null {
+  const t = typed.trim();
+  return /^\d+(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : null;
+}
+/** What is wrong with an entry price as typed, in words, or null: the rules event_entry_save applies. */
+export function entrySettingPriceProblem(typed: string, vipPrice: number | null): string | null {
+  const t = typed.trim();
+  if (!t) return 'Enter the entry price in dollars and cents.';
+  if (/^\d+\.\d{3,}$/.test(t)) return 'Use at most 2 decimals: dollars and cents.';
+  const c = entryPriceCents(t);
+  if (c === null) return 'Enter the price as a number, for example 10 or 10.50.';
+  if (c <= 0) return 'The entry price must be more than S$0.00.';
+  if (vipPrice !== null && c >= cents(vipPrice)) return `The entry price must be less than the VIP price (${money(vipPrice)}).`;
+  return null;
+}
+/** "Once per person, for any or all of the 3 days. VIP is S$94.00, so someone who paid S$10.00 pays S$84.00 more to become VIP." */
+export function entryUpgradeText(typed: string, days: number, vipPrice: number | null): string {
+  const c = entryPriceCents(typed);
+  const once = `Once per person, for any or all of the ${days} days.`;
+  if (c === null || c <= 0 || vipPrice === null || c >= cents(vipPrice)) return once;
+  return `${once} VIP is ${money(vipPrice)}, so someone who paid ${money(c / 100)} pays ${money((cents(vipPrice) - c) / 100)} more to become VIP.`;
+}
+/** The notice after a save. */
+export function entrySavedText(s: EntrySetting): string {
+  if (!s.paid) return 'Entry without VIP is free now.';
+  const price = money(s.standard_price);
+  return s.website ? `Entry without VIP is ${price} now, and the website takes it at sign-up.`
+    : `Entry without VIP is ${price} now, sold on invoices. The website still signs people up free.`;
+}
+
 /** A Standard ticket's guest: their days are changed here, not on the invoice. */
 export const isStandardGuest = (entry: EventEntry | null, g: Pick<Guest, 'source' | 'ticket_option_id'>): boolean =>
   !!entry && g.source === 'ticket' && g.ticket_option_id === entry.standard_option_id;
@@ -1228,6 +1303,8 @@ export interface VipOrderPerson {
   person_id: string; position: number; name: string; phone: string | null; email: string | null; match: string | null;
   hold_reason: string | null; customer_id: string | null; customer_name: string | null; days: string[];
   invoice_id: string | null; invoice_no: string | null; invoice_status: string | null;
+  /** 564: what this person's payment buys, and its amount (dollars). Before 564: a VIP at the order's unit amount. */
+  ticket: EntryTicket; amount: number;
 }
 export interface VipOrder {
   id: string; order_id: string; provider: VipProvider; status: VipOrderStatus; is_test: boolean; livemode: boolean | null;
@@ -1271,9 +1348,22 @@ export function normalizeVipOrderList(v: any): VipOrderList {
         email: str(p?.email), match: str(p?.match), hold_reason: str(p?.hold_reason), customer_id: str(p?.customer_id),
         customer_name: str(p?.customer_name), days: arr(p?.days).map(d => dateOnly(d) ?? '').filter(Boolean),
         invoice_id: str(p?.invoice_id), invoice_no: str(p?.invoice_no), invoice_status: str(p?.invoice_status),
+        ticket: entryTicket(p?.ticket) ?? 'vip', amount: p?.amount === undefined || p?.amount === null ? num(o?.unit_amount) : num(p.amount),
       })),
     })).filter(o => o.id),
   };
+}
+/** 564: an order with a ticket other than a plain VIP (the entry fee, or a VIP upgrade) in it. */
+export const vipOrderHasEntry = (o: Pick<VipOrder, 'people'>) => o.people.some(p => p.ticket !== 'vip');
+/** 564: someone on the order gets VIP (an order with nobody listed is a VIP order, as before). */
+export const vipOrderGetsVip = (o: Pick<VipOrder, 'people'>) => o.people.length === 0 || o.people.some(p => p.ticket !== 'standard');
+/** "Standard S$10.00", "VIP S$94.00", "VIP upgrade S$84.00". */
+export const vipPersonTicketText = (p: Pick<VipOrderPerson, 'ticket' | 'amount'>) => `${ENTRY_TICKET_LABELS[p.ticket]} ${money(p.amount)}`;
+/** "1 × VIP, 1 × Standard" (VIP first). */
+export function vipOrderTicketCounts(o: Pick<VipOrder, 'people'>): string {
+  return (['vip', 'upgrade', 'standard'] as EntryTicket[])
+    .map(t => ({ t, n: o.people.filter(p => p.ticket === t).length })).filter(x => x.n > 0)
+    .map(x => `${x.n} × ${ENTRY_TICKET_LABELS[x.t]}`).join(', ');
 }
 export const VIP_REFUNDED_PREFIX = 'Refunded outside the app: ';
 export const vipOrderClosedRefunded = (o: Pick<VipOrder, 'status' | 'review_reason'>) =>
@@ -1309,7 +1399,7 @@ export const vipOrderRefundOpen = (o: Pick<VipOrder, 'refunded_total' | 'refund_
 // the VIP at the counter for the same money. Creating the order's invoices then records a second payment that never
 // came. Website orders now says so on the order, and Create invoices asks first.
 /** A person on a waiting order whose customer already holds a VIP paid on an invoice for this event, and on which. */
-export interface AlreadyVip { name: string; invoice_nos: string[]; }
+export interface AlreadyVip { name: string; invoice_nos: string[]; /** 564: what their payment is, when the order says. */ amount?: number; }
 /**
  * Who on a waiting order (not a test) already holds a VIP paid on an invoice, from the server's list of customers holding
  * two VIP payments (the Guests tab's vip_doubles: this order's own payment is one of them, waiting, with no invoice yet).
@@ -1317,10 +1407,11 @@ export interface AlreadyVip { name: string; invoice_nos: string[]; }
 export function vipOrderAlreadyVip(o: Pick<VipOrder, 'status' | 'is_test' | 'people'>, doubles: VipDouble[]): AlreadyVip[] {
   if (!vipOrderCanInvoice(o)) return [];
   return o.people.flatMap(p => {
-    if (!p.customer_id) return [];
+    // 564: someone paying the entry fee only is not "already VIP" because they hold a VIP elsewhere.
+    if (!p.customer_id || p.ticket === 'standard') return [];
     const nos = [...new Set((doubles.find(d => d.customer_id === p.customer_id)?.vips ?? [])
       .filter(v => v.state === 'paid' && v.invoice_no).map(v => v.invoice_no as string))];
-    return nos.length ? [{ name: p.customer_name ?? p.name, invoice_nos: nos }] : [];
+    return nos.length ? [{ name: p.customer_name ?? p.name, invoice_nos: nos, ...(typeof p.amount === 'number' ? { amount: p.amount } : {}) }] : [];
   });
 }
 const alreadyWho = (o: Pick<VipOrder, 'quantity'>, hits: AlreadyVip[]) => (o.quantity === 1 && hits.length === 1
@@ -1342,7 +1433,8 @@ export function alreadyVipConfirmText(o: Pick<VipOrder, 'provider' | 'unit_amoun
   if (!hits.length) return null;
   const who = hits.map(h => `${h.name} already has VIP paid on ${h.invoice_nos.join(', ')}`).join('; ');
   if (o.provider === 'hitpay') return `${who}, and HitPay took this payment as well: create the invoices, then refund one.`;
-  return `${who}. Creating invoices records a second VIP payment of ${money(o.unit_amount)} and gives the VIP vouchers `
+  const amounts = [...new Set(hits.map(h => h.amount ?? o.unit_amount))];
+  return `${who}. Creating invoices records a second VIP payment of ${money(amounts.length === 1 ? amounts[0] : o.unit_amount)} and gives the VIP vouchers `
     + `again. If this ${o.provider === 'paynow' ? 'PayNow' : 'bank transfer'} is the same money, press Cancel and Dismiss this order instead.`;
 }
 

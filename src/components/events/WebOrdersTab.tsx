@@ -112,7 +112,7 @@ export const WEB_ORDER_COLUMNS: ExcelColumn<WebOrder>[] = [
   { header: 'Names received (SGT)', value: o => sgStamp(o.names_at) },
 ];
 
-export const WebOrdersTab: React.FC<{ event: EventRow; onInvoiced: () => void }> = ({ event, onInvoiced }) => {
+export const WebOrdersTab: React.FC<{ event: EventRow; onInvoiced: () => void; takesEntry?: boolean }> = ({ event, onInvoiced, takesEntry = false }) => {
   const { profile } = useAuth();
   // 415: closing an order refunded outside the app is for Owners and Managers.
   const canClose = isOwnerOrManager(profile?.role);
@@ -215,7 +215,7 @@ export const WebOrdersTab: React.FC<{ event: EventRow; onInvoiced: () => void }>
   const channelPart = !(hasVip && list && !channel && orders.length === 0);
   return (
     <div>
-      <VipOrdersSection event={event} onInvoiced={onInvoiced} onLoaded={setHasVip} />
+      <VipOrdersSection event={event} onInvoiced={onInvoiced} onLoaded={setHasVip} takesEntry={takesEntry} />
       {err && <div className="alert alert-danger" role="alert"><span>⚠</span><div>{err}</div></div>}
 
       {!channelPart ? null : channel ? (

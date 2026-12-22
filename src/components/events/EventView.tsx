@@ -83,7 +83,8 @@ export const EventView: React.FC<{
   const vip = useVipPlaces(event.id);
   const { load: loadVip } = vip;
   // 561: an event with paid entry: its Standard, VIP and upgrade tickets, and the website's free sign-ups to look at.
-  const { entry, err: entryErr, load: loadEntry } = useEventEntry(event.id);
+  const entryRead = useEventEntry(event.id);
+  const { entry, setting, err: entryErr, load: loadEntry } = entryRead;
 
   // 436 round 7: the guests' planning answers (food, allergies, timing, talks,
   // access, how heard, question), merged by guest id as the extras are. A
@@ -273,7 +274,8 @@ export const EventView: React.FC<{
             })}
           </div>
         </div>
-        <PaidEntryLine event={event} entry={entry} />
+        <PaidEntryLine event={event} entry={entry} setting={setting} read={entryRead} hasWebsite={!!extras?.settings} ended={status === 'ended'}
+          onSaved={text => { setNotice({ tone: 'info', text }); onChanged(); }} />
         <VipPlacesLine event={event} vip={vip} mayEdit={isOwnerOrManager(profile?.role)} ended={status === 'ended'} paidEntry={!!entry}
           onSaved={text => setNotice({ tone: 'info', text })} />
         {event.early_bird_until && event.early_bird_percent != null && (
@@ -325,7 +327,7 @@ export const EventView: React.FC<{
         <GuestsTab event={event} guests={guests ?? []} loading={loading} loads={loads} staff={staff}
           currentUserId={currentUserId} currentUserName={currentUserName}
           onSaved={r => { void onGuestSaved(r); }} onReload={async () => { await loadGuests(); onChanged(); }} extras={extras}
-          planning={planning} planningState={planningState} onPlanningSaved={() => { void loadPlanning(); }} entry={entry} />
+          planning={planning} planningState={planningState} onPlanningSaved={() => { void loadPlanning(); }} entry={entry} setting={setting} />
       )}
       {tab === 'checkin' && (
         guests === null
@@ -341,7 +343,7 @@ export const EventView: React.FC<{
         return u ? [{ invoice_no: g.invoice_no, standard_invoice_no: u.standard_invoice_no }] : [];
       })} />}
       {tab === 'web' && seesWebOrders && (
-        <WebOrdersTab event={event} onInvoiced={() => { void loadGuests(); onChanged(); }} />
+        <WebOrdersTab event={event} takesEntry={!!setting?.website} onInvoiced={() => { void loadGuests(); onChanged(); }} />
       )}
       {tab === 'website' && seesWebOrders && (
         <WebsiteTab event={event} onChanged={() => { void loadExtras(); void loadPlanning(); }} />

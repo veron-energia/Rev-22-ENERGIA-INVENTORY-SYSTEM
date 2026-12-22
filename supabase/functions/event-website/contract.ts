@@ -1,5 +1,5 @@
 /**
- * EVENT WEBSITE CONTRACT (v1, 20 Oct 2026; planning answers 21 Oct 2026; VIP link by email 3 Dec 2026)
+ * EVENT WEBSITE CONTRACT (v1, 20 Oct 2026; planning answers 21 Oct 2026; VIP link by email 3 Dec 2026; entry fee 22 Dec 2026)
  *
  * The single source of truth between an event website (first: the Free Two Day
  * Health Seminar site, healthtalk-rev22energia.vercel.app) and the Energia app
@@ -96,6 +96,25 @@ export type IsoTime = string;
  *  refunded  their VIP invoice was cancelled or refunded (they are a free guest again)
  */
 export type VipState = 'none' | 'pending' | 'paid' | 'refunded';
+
+/**
+ * What a person's place at the event stands on, VIP or not (section 6, ENTRY FEE).
+ *  free       on the guest list, nothing to pay (registered free, or let in free by the team)
+ *  unpaid     NOT on the guest list yet: the entry fee (or VIP) is still to be paid
+ *  pending    a payment for their place is waiting (a checkout open, a PayNow / bank transfer a Manager has not
+ *             confirmed, or a paid order waiting for staff)
+ *  paid       on the guest list with a paid ticket (Standard or VIP)
+ *  cancelled  taken off the list, or closed, by the team
+ */
+export type EntryState = 'free' | 'unpaid' | 'pending' | 'paid' | 'cancelled';
+
+/**
+ * What a payment buys one person.
+ *  standard   the entry fee: a Standard ticket, any or all of the days, once per person
+ *  vip        VIP at its full price
+ *  upgrade    VIP for someone whose Standard ticket is paid: the VIP price less the entry fee
+ */
+export type TicketKind = 'standard' | 'vip' | 'upgrade';
 
 export interface EventDayInfo {
   date: IsoDate;
@@ -275,7 +294,11 @@ export interface RegisterPerson {
   vip: boolean;
 }
 
-/** WRITE. Free registration of 1..10 people. Everyone registers free; VIP is paid for afterwards (vip_checkout / vip_transfer). */
+/**
+ * WRITE. Registration of 1..10 people. While event_info's `entry` is null everyone registers free, and VIP is paid for
+ * afterwards (vip_checkout / vip_transfer). While it is set, each new person is 'unpaid' after this call and is on the
+ * guest list only once their entry fee, or VIP, is paid (section 6, ENTRY FEE).
+ */
 export interface RegisterRequest {
   type: 'register';
   event: string;
@@ -286,6 +309,9 @@ export interface RegisterRequest {
     /** From /signup/<code> or ?ref=<code> (the website keeps it in a cookie until the event ends). */
     referral_code: string | null;
     people: RegisterPerson[];
+    /** The entry fee the form showed, in cents, per person. Leave it out, or send 0, when the form said free. When the
+     *  app charges more than the form showed, nothing is saved: status 'price_changed'. */
+    entry_price_cents?: number;
   };
 }
 
@@ -308,8 +334,12 @@ export interface VipCheckoutRequest {
     /** VIP-YYYYMMDD-XXXXXXXX, made by the website for this payment. */
     order_id: string;
     /** 1..10 people: the tokens the website kept from its own register answers, or the one in /vip/<token> (person
-     *  never gives out another person's token). One payer may pay for several. */
+     *  never gives out another person's token). One payer may pay for several. These people get VIP: at its full price,
+     *  or for the rest of it when their entry fee is paid. */
     upgrade_tokens: string[];
+    /** The people who pay the entry fee alone (a Standard ticket), named like upgrade_tokens. Left out: none. With it,
+     *  upgrade_tokens may be []; the two lists together name 1..10 different people. */
+    entry_tokens?: string[];
     payer: Payer;
     /** false in the HitPay sandbox. A live key refuses a sandbox order; a test key refuses a live one. */
     livemode: boolean;
@@ -320,8 +350,8 @@ export interface VipCheckoutRequest {
 /**
  * WRITE. HitPay says the payment request is completed, and the website has READ IT BACK from HitPay's API (the webhook
  * body and the redirect are never trusted on their own). Sent by the webhook, and again by /vip/done and by the sync
- * for any VIP payment whose answer is missing. upgrade_tokens and payer repeat what vip_checkout sent, so the app can
- * still record the payment if that call was lost.
+ * for any VIP payment whose answer is missing. upgrade_tokens, entry_tokens and payer repeat what vip_checkout sent, so
+ * the app can still record the payment if that call was lost.
  */
 export interface VipPaidRequest {
   type: 'vip_paid';
@@ -337,6 +367,8 @@ export interface VipPaidRequest {
     /** When HitPay took the payment (the website's hitpayPaidAt reading, as today). */
     paid_at: IsoTime;
     upgrade_tokens: string[];
+    /** As vip_checkout sent it. */
+    entry_tokens?: string[];
     payer: Payer;
   };
 }
@@ -351,6 +383,8 @@ export interface VipTransferRequest {
   order: {
     order_id: string;
     upgrade_tokens: string[];
+    /** As in vip_checkout: the people who pay the entry fee alone. */
+    entry_tokens?: string[];
     payer: Payer;
     method: 'paynow' | 'bank';
     /** The bank's or PayNow's reference, as the buyer typed it. */
@@ -489,6 +523,17 @@ export interface EventInfoAnswer extends Answered {
       /** VIP is per person and covers every day of the event. */
       covers: 'all_days';
     };
+    /**
+     * The entry fee while THIS WEBSITE takes it: what each person who is not VIP pays, once, for any or all of the
+     * days. null (or missing, from an app before 22 Dec 2026): registration is free. Never both: show either "free" or
+     * this price, and nothing else decides it.
+     */
+    entry: {
+      price_cents: number;
+      currency: 'SGD';
+      /** What VIP costs someone who has paid the entry fee: the VIP price less the fee. */
+      vip_upgrade_price_cents: number;
+    } | null;
   };
 }
 
@@ -521,6 +566,9 @@ export interface RegisteredPerson {
   already_registered: boolean;
   /** null as person_id. */
   vip: VipState | null;
+  /** 'free' or 'unpaid' for a new person; null as person_id. Someone who signed up before and never paid is a new person
+   *  again (a new token), not already registered. (Missing from an app before 22 Dec 2026: free.) */
+  entry: EntryState | null;
 }
 
 export interface RegisterProblem {
@@ -543,6 +591,9 @@ export interface RegisterProblem {
 export type RegisterAnswer =
   | (Answered & { status: 'registered'; registration_id: string; people: RegisteredPerson[] })
   | (Answered & { status: 'invalid'; problems: RegisterProblem[] })
+  /** Nothing was saved: a place costs entry_price_cents now, more than the form showed. Show the price, and let them
+   *  send the form again (the same registration_id is fine). */
+  | (Answered & { status: 'price_changed'; entry_price_cents: number })
   | (Answered & { status: 'closed'; reason: ClosedReason });
 
 export interface PersonView {
@@ -551,9 +602,17 @@ export interface PersonView {
   first_name: string;
   days: IsoDate[];
   vip: VipState;
+  /** They can become VIP now, for vip_price_cents. */
   can_upgrade: boolean;
   /** Why not, when can_upgrade is false. */
   reason: 'already_vip' | 'payment_waiting' | 'cancelled' | 'vip_off_sale' | 'closed' | null;
+  /** (These four are missing from an app before 22 Dec 2026: 'free', false, null, and the answer's vip_price_cents.) */
+  entry: EntryState;
+  /** They can pay the entry fee now (entry 'unpaid', and the website takes it), for entry_price_cents. */
+  can_pay_entry: boolean;
+  entry_price_cents: number | null;
+  /** What VIP costs THIS person: its full price, or the rest of it when their entry fee is paid. */
+  vip_price_cents: number;
 }
 
 /** Another person on the same form, as the VIP page may show them: never their link or person id. */
@@ -564,6 +623,11 @@ export interface GroupMember {
   days: IsoDate[];
   vip: VipState;
   can_upgrade: boolean;
+  /** As in PersonView. */
+  entry: EntryState;
+  can_pay_entry: boolean;
+  entry_price_cents: number | null;
+  vip_price_cents: number;
 }
 
 export type PersonAnswer =
@@ -573,6 +637,7 @@ export type PersonAnswer =
       /** The others registered on the same form (first names only). To pay for them too, use the tokens the website
        *  kept from that form; a link opens its own person only. */
       group: GroupMember[];
+      /** VIP's full price. What it costs each person: their own vip_price_cents. */
       vip_price_cents: number;
       /** This person's own planning answers, null while none. Group members never carry answers. */
       planning: PlanningRecord | null;
@@ -588,6 +653,8 @@ export type VipRefusal =
   | 'payment_waiting' // another VIP payment for this person is open or waiting for a Manager
   | 'person_cancelled'
   | 'person_not_found' // a token the app does not know (or of another event)
+  | 'entry_off_sale' // an entry fee this website does not take now
+  | 'nothing_to_pay' // an entry fee for someone who is on the guest list already (free, or paid)
   | 'livemode_mismatch' // a sandbox payment with the live key, or a live one with the test key
   | 'id_reused'; // the order id was used before with other people or another amount
 
@@ -595,12 +662,15 @@ export type VipCheckoutAnswer =
   | (Answered & {
       status: 'ok';
       order_id: string;
+      /** VIP's full price. */
       unit_price_cents: number;
+      /** What to charge: the sum of the people's price_cents. */
       total_cents: number;
       currency: 'SGD';
       /** Open HitPay with expires_after 60 mins; the app keeps the order pending until then (plus 10 min). */
       expires_at: IsoTime;
-      people: { person_id: string; first_name: string }[];
+      /** In the order sent: upgrade_tokens, then entry_tokens. */
+      people: { person_id: string; first_name: string; ticket: TicketKind; price_cents: number }[];
     })
   | (Answered & { status: 'refused'; reason: VipRefusal; person_ids: string[] });
 
@@ -623,7 +693,16 @@ export interface VipOrderAnswer extends Answered {
   /** Set when status is 'refused' because of one of the checks vip_checkout also makes (else null). */
   reason: VipRefusal | null;
   test_note: string | null;
-  people: { person_id: string; first_name: string; invoice_no: string | null; vip: VipState }[];
+  people: {
+    person_id: string;
+    first_name: string;
+    invoice_no: string | null;
+    vip: VipState;
+    /** What this order buys them, and their place now. */
+    ticket: TicketKind;
+    price_cents: number;
+    entry: EntryState;
+  }[];
 }
 
 /**
@@ -674,12 +753,19 @@ export interface SyncPerson {
   phone: string | null;
   email: string | null;
   days: IsoDate[];
-  status: 'registered' | 'cancelled';
+  /** unpaid: signed up on the website, not on the guest list (entry 'unpaid' or 'pending'). */
+  status: 'registered' | 'cancelled' | 'unpaid';
   cancelled_reason: string | null;
   vip: VipState;
   vip_invoice_no: string | null;
   vip_method: 'HitPay' | 'PayNow' | 'Bank Transfer' | null;
   vip_order_id: string | null;
+  /** Their place, and the payment of their entry fee (a Standard ticket): null for someone who paid none here. A Standard
+   *  ticket sold at the counter has its invoice number only. */
+  entry: EntryState;
+  entry_invoice_no: string | null;
+  entry_method: 'HitPay' | 'PayNow' | 'Bank Transfer' | null;
+  entry_order_id: string | null;
   referral_code: string | null;
   /** The staff member who added a staff guest, or registered a counter sale. */
   registered_by: string | null;
@@ -702,6 +788,8 @@ export interface SyncVipOrder {
   invoice_nos: string[];
   refunded_cents_total: number;
   person_ids: string[];
+  /** The same people, in the same order: what the order buys each of them. */
+  people: { person_id: string; ticket: TicketKind; price_cents: number; invoice_no: string | null }[];
 }
 
 export type SyncAnswer =
@@ -819,6 +907,31 @@ export interface ErrorAnswer {
 // TIMES
 //  * The app judges every day in Asia/Singapore. A day can be chosen until its daily end; VIP is sold until the end
 //    of the last day. "Tickets on sale" off (the whole event) closes both; the VIP ticket's "On sale" off closes VIP.
+//    With an entry fee, the Standard ticket's "On sale" off closes registration ('off_sale').
+//
+// ENTRY FEE (22 Dec 2026)
+//  * Staff choose, per event, whether a place without VIP is free or paid, and when this website starts to take the fee.
+//    event_info says which: `entry` null is free, as before 22 Dec 2026; `entry` set is the price per person, paid once
+//    for any or all of the days. The website shows free or paid wording from it alone, so a change needs no new version.
+//  * While it is set, register keeps each new person as 'unpaid': known to the team, NOT on the guest list, no
+//    confirmation. They are on the list once a payment names them: vip_checkout / vip_transfer with entry_tokens (the
+//    fee: a Standard ticket) or upgrade_tokens (VIP at its full price, which includes the entry). One payment may mix
+//    the two. The app makes one paid invoice per person, as for VIP. Send the confirmation email once their `entry` is
+//    'paid', not before.
+//  * The form sends the price it showed (registration.entry_price_cents). A form opened while registration was free is
+//    answered 'price_changed' once it is not, so nobody is asked for money they were not shown.
+//  * Nobody pays twice: someone on the guest list already (registered free before there was a fee, paid here, or sold a
+//    ticket at the counter) is "already registered". Someone who signed up and never paid signs up again as new.
+//  * Someone whose Standard ticket is paid pays only the rest for VIP: person.vip_price_cents, by upgrade_tokens.
+//  * A buyer may change their mind before they pay (Standard to VIP, or a PayNow transfer instead of HitPay). While the
+//    fee is taken, a new vip_checkout or vip_transfer replaces an open, unpaid checkout when it names everyone on that
+//    one: the older order is closed, and money that comes for it after all waits for a Manager to refund. So cancel the
+//    older HitPay payment request as well. An open checkout with someone else on it still answers 'payment_waiting'.
+//  * Refunds work as for VIP: staff cancel or refund the invoice, and the person is off the list ('unpaid': they can pay
+//    again), or back to their Standard ticket when it was an upgrade.
+//  * planning_answers needs a place on the list: for someone 'unpaid' it is refused 'cancelled'. Keep their answers and
+//    send them once their `entry` is 'free' or 'paid'.
+//  * The person's own page is the same link (/vip/<token>): it takes the entry fee or VIP while they are 'unpaid'.
 //
 // PLANNING ANSWERS (21 Oct 2026)
 //  * planning_answers replaces each person's answers (all eleven fields, every time). People are independent: one

@@ -157,6 +157,45 @@ Deno.test('times need a zone and a real day; tokens are 1..10 and distinct; amou
 });
 
 // 554 ("Already registered? Get VIP", 3 Dec 2026).
+Deno.test('the entry fee: its fields may be left out (an older website), and each is checked when it is there', () => {
+  const m = messages();
+  // The price the form showed.
+  for (const cents of [0, 1000]) {
+    const reg: Any = clone(m.register);
+    reg.registration.entry_price_cents = cents;
+    assertEquals(validateRequest(clone(reg)), { ok: true, value: reg });
+  }
+  for (const bad of [null, -1, 10.5, '1000']) {
+    const reg: Any = clone(m.register);
+    reg.registration.entry_price_cents = bad;
+    assertEquals(refused(reg), { ok: false, field: 'registration.entry_price_cents' });
+  }
+  // Who pays the fee alone, on each payment message: beside upgrade_tokens, or instead of them.
+  const other = 'vip_' + 'b'.repeat(26);
+  for (const [type, part] of [['vip_checkout', 'order'], ['vip_transfer', 'order'], ['vip_paid', 'payment']] as const) {
+    const both: Any = clone(m[type]);
+    both[part].entry_tokens = [other];
+    assertEquals(validateRequest(clone(both)), { ok: true, value: both }, type);
+    const alone: Any = clone(both);
+    alone[part].upgrade_tokens = [];
+    assertEquals(validateRequest(clone(alone)), { ok: true, value: alone }, type);
+    const none: Any = clone(alone);
+    none[part].entry_tokens = [];
+    assertEquals(refused(none), { ok: false, field: `${part}.upgrade_tokens` }, type);
+    const without: Any = clone(m[type]);
+    without[part].upgrade_tokens = [];
+    assertEquals(refused(without), { ok: false, field: `${part}.upgrade_tokens` }, type);
+    for (const bad of [null, 'x', ['x'], [other, other], [both[part].upgrade_tokens[0]]]) {
+      const wrong: Any = clone(both);
+      wrong[part].entry_tokens = bad;
+      assertEquals(String(refused(wrong).field).startsWith(`${part}.entry_tokens`), true, `${type} ${JSON.stringify(bad)}`);
+    }
+    const many: Any = clone(both);
+    many[part].upgrade_tokens = Array.from({ length: MAX_PEOPLE }, (_, i) => 'vip_' + 'c'.repeat(25) + 'abcdefghij'[i]);
+    assertEquals(refused(many), { ok: false, field: `${part}.entry_tokens` }, type);
+  }
+});
+
 Deno.test('vip_link_request: the shape the website sends passes, trimmed; its whitelist; each field refused by its path, never its value', () => {
   const m = messages();
   const ok = validateRequest({ ...clone(m.vip_link_request),

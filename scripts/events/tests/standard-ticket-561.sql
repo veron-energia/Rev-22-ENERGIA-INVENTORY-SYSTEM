@@ -265,7 +265,7 @@ select pg_temp.check((select count(*) from public.event_paid_entry where event_i
 select pg_temp.check(pg_temp.entry(k) @> jsonb_build_object('paid_entry', true, 'standard_option_id', pg_temp.fx('std'), 'upgrade_option_id', pg_temp.fx('up'), 'vip_option_id', pg_temp.fx('vip'),
     'standard_price', 10, 'upgrade_price', 84, 'vip_price', 94, 'standard_on_sale', true), 'A2 whoever runs the event reads its tickets: ' || k) from unnest(array['owner', 'manager', 'admin', 'staff']) k;
 select pg_temp.check(pg_temp.entry(k)->>'err' = '42501', 'A2 may not: ' || k) from unnest(array['stock', 'elsewhere', 'left', 'customer', 'anon']) k;
-select pg_temp.check(pg_temp.entry('staff', 'other') = '{"paid_entry": false}', 'A2 an event without paid entry says so');
+select pg_temp.check(pg_temp.entry('staff', 'other') @> '{"paid_entry": false}' and not pg_temp.entry('staff', 'other') ? 'standard_option_id', 'A2 an event without paid entry says so');  -- (564 says more)
 select pg_temp.check(pg_temp.call(k, 'select to_jsonb(count(*)) from public.event_paid_entry')->>'err' = '42501'
     and pg_temp.call(k, format('with u as (delete from public.event_paid_entry where event_id = %L returning 1) select to_jsonb(count(*)) from u', pg_temp.fx('ev')))->>'err' = '42501'
     and pg_temp.call(k, format('select to_jsonb(public.event_ticket_held(%L, %L, %L, null))', pg_temp.fx('ev'), 'A', 'B'))->>'err' = '42501'
@@ -469,7 +469,7 @@ create function pg_temp.again(key text, first text, ph int, n int default 1) ret
 $$ select pg_temp.web(key, 'register', jsonb_build_object('registration', jsonb_build_object('registration_id', pg_temp.bid('REG', key || first || 'again' || n), 'submitted_at', now(), 'referral_code', null,
      'people', jsonb_build_array(jsonb_build_object('position', 1, 'first_name', first, 'last_name', 'Vlimit', 'phone', pg_temp.ph(ph), 'email', 'st561-again@example.com', 'days', jsonb_build_array(pg_temp.d(14)), 'vip', true)))))->'people'->0 $$;
 select pg_temp.put('again', pg_temp.again('live', 'Wa', 301)::text);
-select pg_temp.check(pg_temp.tx('again')::jsonb = '{"position": 1, "person_id": null, "upgrade_token": null, "days": null, "already_registered": true, "vip": null}', 'H0 and someone registered already is told so, as before');
+select pg_temp.check(pg_temp.tx('again')::jsonb - 'entry' = '{"position": 1, "person_id": null, "upgrade_token": null, "days": null, "already_registered": true, "vip": null}', 'H0 and someone registered already is told so, as before');
 select pg_temp.check((select count(*) = 5 and bool_and(x->>'ticket_guest_id' is null) from jsonb_array_elements(pg_temp.entry()->'web_free') x), 'H1 the event''s page lists them for staff to look at');
 create function pg_temp.view(first text) returns text language sql as $$ select coalesce(public.event_web_person_view((pg_temp.person_of(first)).id)->>'reason', 'can buy VIP') $$;
 select pg_temp.put('s', pg_temp.state());

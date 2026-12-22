@@ -5,13 +5,15 @@ import { ReasonModal } from '../ui';
 import { ExcelColumn, ExcelExportButton } from '../ExcelExport';
 import { GuestModal, GuestSaved } from './GuestModal';
 import { RegistrationHoldsPanel } from './RegistrationHoldsPanel';
+import { copyPersonLink } from './copyPersonLink';
+import { UnpaidSignUps } from './PaidEntry';
 import { GuestPlanningModal } from './GuestPlanningModal';
 import {
-  DayLoad, EventEntry, EventPlanning, EventRow, EventWebExtras, Guest, GuestExtra, ONLINE_PAYMENT_NOT_PAID, PLAN_BADGE_CLASS, PlanningState, SIGNED_UP_AGAIN,
-  StaffOption, VIP_PERKS, type VipLinkAnswer,
+  DayLoad, EntrySetting, EventEntry, EventPlanning, EventRow, EventWebExtras, Guest, GuestExtra, ONLINE_PAYMENT_NOT_PAID, PLAN_BADGE_CLASS, PlanningState, SIGNED_UP_AGAIN,
+  StaffOption, VIP_PERKS,
   VIP_PROVIDER_LABELS, accessCell, allergyCell, answersUpdatedCell, dayLabel, extraOf, fmtDateTime, fmtDayMonth, fmtTime, fmtWeekday, foodCell,
   fmtDayList, guestDay, guestPayment, heardFromCell, invoiceStatusLabel, isStandardGuest, isUpgradedAway, isVipDouble, isVipGuest, money, normalizeGuestRestored, planningBadges,
-  normalizeVipLinkAnswer, planningOf, slug, talksCell, timingCell, vipCheckoutText, vipDoubleText, vipDoubleTitle, vipDoubleVips, vipLink,
+  planningOf, slug, talksCell, timingCell, vipCheckoutText, vipDoubleText, vipDoubleTitle, vipDoubleVips,
 } from './model';
 
 type TypeFilter = 'all' | 'ticket' | 'free';
@@ -135,8 +137,10 @@ export const GuestsTab: React.FC<{
   onPlanningSaved?: () => void;
   /** 561: the event's paid entry, or null where entry is free as before. */
   entry?: EventEntry | null;
+  /** 564: free or paid entry, and who signed up on the website and has not paid; null in a database without 564. */
+  setting?: EntrySetting | null;
 }> = ({ event, guests, loading, loads, staff, currentUserId, currentUserName, onSaved, onReload, extras = null,
-  planning = null, planningState = 'none', onPlanningSaved, entry = null }) => {
+  planning = null, planningState = 'none', onPlanningSaved, entry = null, setting = null }) => {
   const [search, setSearch] = useState('');
   const [day, setDay] = useState('');
   const [type, setType] = useState<TypeFilter>('all');
@@ -189,62 +193,16 @@ export const GuestsTab: React.FC<{
     match: extras?.holds.length ?? 0,
   };
 
-  // 436: the person's link to buy VIP, for WhatsApp. 526 (security audit of 17 Nov 2026, L11; the user, 18 Nov
-  // 2026): the guest list carries no token; each click reads this one person's link from the server, which writes
-  // an Audit Log row (who, which person, when).
+  // 436: the person's link to buy VIP, for WhatsApp. 526: each click reads this one person's link from the server (audited).
+  // 564: the copy itself is copyPersonLink, shared with "Copy payment link" under Signed up online, not paid yet.
   const copyVipLink = async (g: Guest, personId: string) => {
     if (!siteUrl || linkBusyId) return;
     setErr(null); setCopied(null); setLinkBusyId(g.guest_id);
-    const reading = (async (): Promise<VipLinkAnswer | null> => {
-      try {
-        const { data, error } = await supabase.rpc('event_web_vip_link', { p_event_id: event.id, p_person_id: personId });
-        if (error) { setErr(`Could not get ${g.name}'s VIP link: ${error.message}`); return null; }
-        return normalizeVipLinkAnswer(data);
-      } catch {
-        setErr(`Could not get ${g.name}'s VIP link. Check the connection and try again.`);
-        return null;
-      }
-    })();
-    // 526: the link now arrives after a read, and Safari (iPhone, iPad) lets a page write the clipboard only from
-    // the tap itself, not after an await. So where the browser takes a value still to come (ClipboardItem with a
-    // promise), the copy is started here, in the tap; elsewhere, or if that fails, writeText as before.
-    let written: Promise<void> | null = null;
-    const Item = (globalThis as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
-    if (Item && typeof navigator.clipboard?.write === 'function') {
-      try {
-        const blob = reading.then(a => {
-          const l = a && a.ok ? vipLink(siteUrl, a.token) : null;
-          if (!l) throw new Error('no VIP link');
-          return new Blob([l], { type: 'text/plain' });
-        });
-        blob.catch(() => {});
-        written = navigator.clipboard.write([new Item({ 'text/plain': blob })]);
-        written.catch(() => {});
-      } catch {
-        written = null;
-      }
-    }
-    const answer = await reading;
+    const result = copyPersonLink({ eventId: event.id, personId, siteUrl, name: g.name, kind: 'VIP' });
+    const r = await result;
     setLinkBusyId(null);
-    if (!answer) return;
-    if (!answer.ok) {
-      setErr(answer.reason === 'not_available'
-        ? `${g.name} has no VIP link now (already VIP, a VIP payment waiting, or closed). Refresh the list.`
-        : `Could not get ${g.name}'s VIP link. Try again.`);
-      return;
-    }
-    const link = vipLink(siteUrl, answer.token);
-    if (!link) return;
-    try {
-      if (written) {
-        try { await written; } catch { await navigator.clipboard.writeText(link); }
-      } else {
-        await navigator.clipboard.writeText(link);
-      }
-      setCopied(`${g.name}'s VIP link is copied: ${link}`);
-    } catch {
-      setCopied(`Copy ${g.name}'s VIP link by hand: ${link}`);
-    }
+    if (r?.error) setErr(r.error);
+    else if (r?.copied) setCopied(r.copied);
   };
 
   // Cancelling answers an error to keep the reason window open on; restoring
@@ -283,12 +241,18 @@ export const GuestsTab: React.FC<{
         <RegistrationHoldsPanel holds={extras.holds} canClose={extras.can_close_holds} onChanged={() => { void onReload(); }}
           guests={guests} extras={extras} />
       )}
+      {setting && setting.unpaid.length > 0 && (
+        <UnpaidSignUps event={event} setting={setting} siteUrl={siteUrl} />
+      )}
       {webFree.length > 0 && (
         <div className="alert alert-warning" role="status" data-web-free-note><span>⚠</span>
           <div style={{ flex: 1 }}>
             <strong>{webFree.length} free website sign-up{webFree.length === 1 ? '' : 's'} to look at.</strong>{' '}
-            The website still signs people up free; nobody is charged, changed or cancelled by itself. If someone should
-            pay, cancel their free entry here, then sell them the Standard ticket{entry ? ` (${money(entry.standard_price)})` : ''} on an invoice.
+            {setting?.website
+              ? <>These people signed up free before the website took the entry fee. Nobody is charged, changed or cancelled by itself.
+                {' '}If someone should pay, cancel their free entry here, then sell them the Standard ticket ({money(setting.standard_price)}) on an invoice, or ask them to sign up again and pay on the website.</>
+              : <>The website still signs people up free; nobody is charged, changed or cancelled by itself. If someone should
+                pay, cancel their free entry here, then sell them the Standard ticket{entry ? ` (${money(entry.standard_price)})` : ''} on an invoice.</>}
           </div>
           {webFilter !== 'web_free' && <button className="btn btn-secondary btn-sm" onClick={() => setWebFilter('web_free')}>Show them</button>}
         </div>

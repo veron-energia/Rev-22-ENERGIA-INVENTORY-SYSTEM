@@ -71,9 +71,10 @@ export const explain = (message: string) => {
       + 'Attach the person to one of them, or ask an Owner or Manager to close the registration.';
   }
   // 444: a VIP payment that took money, or a transfer sent, still waits on Website orders (an unpaid checkout no longer does).
-  const vip = /^A VIP payment for (.+) is waiting: deal with it on Website orders first\.?$/.exec(message);
+  // 564: a payment for the entry fee alone says "A payment for X", not "A VIP payment".
+  const vip = /^A (VIP )?payment for (.+) is waiting: deal with it on Website orders first\.?$/.exec(message);
   if (vip) {
-    return `${vip[1]} has a VIP payment on Website orders that was paid, or a transfer they sent, so the registration `
+    return `${vip[2]} has a ${vip[1] ?? ''}payment on Website orders that was paid, or a transfer they sent, so the registration `
       + 'cannot be closed yet. On Website orders, create its invoices, or close it as refunded once the money is back '
       + '(dismiss a transfer that never arrived); then close the registration.';
   }
@@ -81,6 +82,13 @@ export const explain = (message: string) => {
 };
 /** Someone else dealt with it meanwhile: the list is out of date. */
 const stale = (message: string) => /not waiting to be matched|already closed|not waiting for staff any more/.test(message);
+
+/**
+ * 564: a payment of theirs waits for this match, and they are on the guest list only once it is complete (an entry fee
+ * paid on the website). Not someone taken off the list who signed up again: they have a sentence of their own.
+ */
+export const holdPaysFirst = (h: Pick<RegistrationHold, 'on_list' | 'payment_ticket' | 'signed_up_again'>): boolean =>
+  !h.on_list && h.payment_ticket !== null && !h.signed_up_again;
 
 /** 449: taken off the list and signed up again, and nothing else (not waiting to be matched). */
 export const onlySignedUpAgain = (h: Pick<RegistrationHold, 'reason'>): boolean => h.reason === 'signed_up_again';
@@ -132,9 +140,11 @@ export const RegistrationHoldsPanel: React.FC<{
     }
     // A VIP payment that waited for this person is invoiced now, or still waits (and why).
     const vip = Array.isArray((res.data as any)?.vip_orders) ? (res.data as any).vip_orders as { order_id: string; status: string; review_reason: string | null }[] : [];
+    // 564: a payment for the entry fee alone is "Their payment", not "Their VIP payment".
+    const theirs = h.payment_ticket === 'standard' ? 'Their payment' : 'Their VIP payment';
     const vipText = vip.map(v => v.status === 'invoiced'
-      ? ` Their VIP payment ${v.order_id} is now invoiced.`
-      : ` Their VIP payment ${v.order_id} still waits: ${v.review_reason ?? v.status}.`).join('');
+      ? ` ${theirs} ${v.order_id} is now invoiced.`
+      : ` ${theirs} ${v.order_id} still waits: ${v.review_reason ?? v.status}.`).join('');
     // 444: their unpaid checkouts closed with the registration.
     const closedCheckouts = Array.isArray((res.data as any)?.checkouts_closed)
       ? ((res.data as any).checkouts_closed as { order_id: string; people?: number }[]) : [];
@@ -172,8 +182,12 @@ export const RegistrationHoldsPanel: React.FC<{
         <strong>To match ({holds.length})</strong>
         <span className="events-sub">
           Registered on the website, but staff must confirm who they are (their phone or email is on another customer's
-          record, or they gave the affiliate's own name on a new phone and email). They are on the guest list already; link
-          each to the right customer, or make a new one. A VIP payment of theirs waits until then.
+          record, or they gave the affiliate's own name on a new phone and email).{' '}
+          {holds.some(holdPaysFirst)
+            ? <>Link each to the right customer, or make a new one. A payment of theirs waits until then, and someone paying the
+              entry fee on the website is not on the guest list before it is complete.</>
+            : <>They are on the guest list already; link
+              each to the right customer, or make a new one. A VIP payment of theirs waits until then.</>}
           {holds.some(h => h.signed_up_again) && (
             <> Someone taken off the list who signed up again waits here too: put them back on the list, or close it to leave
             them off. The website told them their place will be confirmed.</>
@@ -191,6 +205,7 @@ export const RegistrationHoldsPanel: React.FC<{
                   data-hold-vip={holdVipBadge(h)!.kind}
                   title={holdVipBadge(h)!.kind === 'checkout'
                     ? 'They opened the online payment (HitPay) and did not pay. It does not stop closing the registration.'
+                    : h.payment_ticket === 'standard' ? 'A payment of theirs for the entry fee waits on Website orders until they are matched'
                     : 'A VIP payment of theirs waits on Website orders until they are matched'}>
                   {holdVipBadge(h)!.text}
                 </span></>
@@ -199,6 +214,10 @@ export const RegistrationHoldsPanel: React.FC<{
                 {[h.phone, h.email].filter(Boolean).join(' · ')}{h.days.length ? ` · ${fmtDayList(h.days)}` : ''}
                 {' · '}{h.registration_id} · {h.position} of {h.group_size}{h.held_at ? ` · ${fmtDateTime(h.held_at)}` : ''}
               </div>
+              {holdPaysFirst(h) && (
+                <div className="events-sub" data-hold-off-list>Not on the guest list yet. Match them first: an online payment then
+                  completes by itself, and a Manager confirms a transfer on Website orders.</div>
+              )}
               {h.referral_note && <div className="events-sub" data-referral-note>{h.referral_note}</div>}
               {h.signed_up_again && (
                 <div className="events-sub" data-signed-up-again>{signedUpAgainText(h.signed_up_again)}</div>

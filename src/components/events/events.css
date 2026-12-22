@@ -57,6 +57,7 @@
 .events-vip-limit-box { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding-left: 12px; }
 .events-scope .events-vip-limit-box label { margin-bottom: 0; }
 .events-scope .events-vip-limit-box input { width: 110px; font-size: 16px; }
+.events-scope .events-vip-limit-box input[type="checkbox"] { width: auto; flex: none; margin-top: 3px; }
 
 /* Event view */
 .events-back { margin-bottom: 14px; }
@@ -237,7 +238,7 @@ label.events-choice.unavailable { cursor: not-allowed; opacity: 0.65; }
 .events-holds-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .events-holds-head svg { color: var(--danger); align-self: center; }
 .events-hold { border-top: 1px solid var(--border); padding-top: 10px; }
-.events-hold-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.events-hold-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .events-hold-reason { max-width: 380px; }
 .events-hold-table td, .events-hold-table th { font-size: 12.5px; }
 .events-checkin-row.vip { border-color: #fcd34d; }

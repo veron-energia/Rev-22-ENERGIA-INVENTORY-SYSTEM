@@ -31,9 +31,10 @@ class Refused extends Error {
 
 const at = (path: string, key: string | number) => (path ? `${path}.${key}` : String(key));
 
-function object(value: unknown, path: string, allowed: readonly string[]): Record<string, unknown> {
+/** `optional`: fields a website made before they existed does not send (22 Dec 2026: the entry fee's). */
+function object(value: unknown, path: string, allowed: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Refused(path || 'body');
-  const extra = Object.keys(value).find((k) => !allowed.includes(k));
+  const extra = Object.keys(value).find((k) => !allowed.includes(k) && !optional.includes(k));
   if (extra !== undefined) throw new Refused(at(path, extra));
   for (const k of allowed) {
     // Every listed field is required (null where the contract allows it).
@@ -101,11 +102,23 @@ function isoTime(value: unknown, path: string): string {
   return value as string;
 }
 
-function tokens(value: unknown, path: string): string[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_PEOPLE) throw new Refused(path);
+function tokens(value: unknown, path: string, least = 1): string[] {
+  if (!Array.isArray(value) || value.length < least || value.length > MAX_PEOPLE) throw new Refused(path);
   const list = value.map((t, i) => pattern(t, at(path, i), UPGRADE_TOKEN_RE));
   if (new Set(list).size !== list.length) throw new Refused(path);
   return list;
+}
+
+/**
+ * Who a payment is for: upgrade_tokens (VIP), and entry_tokens (the entry fee alone), which an older website never
+ * sends. Together 1..MAX_PEOPLE different people; with entry_tokens, upgrade_tokens may be empty.
+ */
+function buyers(o: Record<string, unknown>, path: string): { upgrade_tokens: string[]; entry_tokens?: string[] } {
+  if (!('entry_tokens' in o)) return { upgrade_tokens: tokens(o.upgrade_tokens, at(path, 'upgrade_tokens')) };
+  const entry = tokens(o.entry_tokens, at(path, 'entry_tokens'), 0);
+  const upgrade = tokens(o.upgrade_tokens, at(path, 'upgrade_tokens'), entry.length ? 0 : 1);
+  if (entry.length + upgrade.length > MAX_PEOPLE || entry.some((t) => upgrade.includes(t))) throw new Refused(at(path, 'entry_tokens'));
+  return { upgrade_tokens: upgrade, entry_tokens: entry };
 }
 
 function payer(value: unknown, path: string) {
@@ -135,21 +148,23 @@ function person(value: unknown, path: string, position: number) {
 }
 
 function register(b: Record<string, unknown>) {
-  const r = object(b.registration, 'registration', ['registration_id', 'submitted_at', 'referral_code', 'people']);
+  const r = object(b.registration, 'registration', ['registration_id', 'submitted_at', 'referral_code', 'people'], ['entry_price_cents']);
   if (!Array.isArray(r.people) || r.people.length < 1 || r.people.length > MAX_PEOPLE) throw new Refused('registration.people');
   return {
     registration_id: pattern(r.registration_id, 'registration.registration_id', REGISTRATION_ID_RE),
     submitted_at: isoTime(r.submitted_at, 'registration.submitted_at'),
     referral_code: r.referral_code === null ? null : pattern(r.referral_code, 'registration.referral_code', REFERRAL_CODE_RE),
     people: r.people.map((p, i) => person(p, at('registration.people', i), i + 1)),
+    ...('entry_price_cents' in r
+      ? { entry_price_cents: integer(r.entry_price_cents, 'registration.entry_price_cents', 0, MAX_CENTS) } : {}),
   };
 }
 
 function vipCheckout(b: Record<string, unknown>) {
-  const o = object(b.order, 'order', ['order_id', 'upgrade_tokens', 'payer', 'livemode', 'checkout_opened_at']);
+  const o = object(b.order, 'order', ['order_id', 'upgrade_tokens', 'payer', 'livemode', 'checkout_opened_at'], ['entry_tokens']);
   return {
     order_id: pattern(o.order_id, 'order.order_id', VIP_ORDER_ID_RE),
-    upgrade_tokens: tokens(o.upgrade_tokens, 'order.upgrade_tokens'),
+    ...buyers(o, 'order'),
     payer: payer(o.payer, 'order.payer'),
     livemode: flag(o.livemode, 'order.livemode'),
     checkout_opened_at: isoTime(o.checkout_opened_at, 'order.checkout_opened_at'),
@@ -158,7 +173,7 @@ function vipCheckout(b: Record<string, unknown>) {
 
 function vipPaid(b: Record<string, unknown>) {
   const p = object(b.payment, 'payment', ['order_id', 'provider', 'payment_request_id', 'payment_id', 'amount_cents', 'currency',
-    'livemode', 'paid_at', 'upgrade_tokens', 'payer']);
+    'livemode', 'paid_at', 'upgrade_tokens', 'payer'], ['entry_tokens']);
   if (p.provider !== 'hitpay') throw new Refused('payment.provider');
   if (p.currency !== 'SGD') throw new Refused('payment.currency');
   return {
@@ -170,18 +185,18 @@ function vipPaid(b: Record<string, unknown>) {
     currency: 'SGD' as const,
     livemode: flag(p.livemode, 'payment.livemode'),
     paid_at: isoTime(p.paid_at, 'payment.paid_at'),
-    upgrade_tokens: tokens(p.upgrade_tokens, 'payment.upgrade_tokens'),
+    ...buyers(p, 'payment'),
     payer: payer(p.payer, 'payment.payer'),
   };
 }
 
 function vipTransfer(b: Record<string, unknown>) {
   const o = object(b.order, 'order', ['order_id', 'upgrade_tokens', 'payer', 'method', 'reference', 'paid_on', 'amount_cents',
-    'submitted_at']);
+    'submitted_at'], ['entry_tokens']);
   if (o.method !== 'paynow' && o.method !== 'bank') throw new Refused('order.method');
   return {
     order_id: pattern(o.order_id, 'order.order_id', VIP_ORDER_ID_RE),
-    upgrade_tokens: tokens(o.upgrade_tokens, 'order.upgrade_tokens'),
+    ...buyers(o, 'order'),
     payer: payer(o.payer, 'order.payer'),
     method: o.method as 'paynow' | 'bank',
     reference: text(o.reference, 'order.reference', 1, LIMITS.reference),

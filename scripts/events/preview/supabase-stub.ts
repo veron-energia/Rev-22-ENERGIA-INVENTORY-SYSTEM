@@ -204,20 +204,91 @@ guests.push(
   classGuest('g-class-8', 'Class Free', 6, STD, [D1, D3]),
   classGuest('g-class-9', 'Class Free First', 7, STD, [D2], { status: 'cancelled', cancelled_reason: 'Upgraded to VIP · INV-2026-9208' }),
   classGuest('g-class-10', 'Class Free First', 8, VIP, classDays));
+// 564: ?entry= picks how the database answers: old (no event_entry at all), v561 (561 only: no free-or-paid setting),
+// problem (an event that cannot be made paid yet). The rest is the full 564.
 const entryMode = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('entry');
-const classEntry = () => {
-  const o = (id: string) => events.find(e => e.id === CLASS)!.options.find(x => x.id === id)!;
+const unpaidMode = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('unpaid');
+
+// 564: the setting for free or paid entry (event_entry, event_entry_save). The January class is paid, with a website that
+// takes the fee; "Preview Free Entry Class" is free, with a website, and can be made paid. Changing the price or going free
+// is refused while someone holds a Standard or VIP upgrade ticket, as the database does.
+const FREE = 'ev-free-entry', F_VIP = 'op-free-vip', F_STD = 'op-free-std', F_UP = 'op-free-up';
+events.push({
+  id: FREE, name: 'Preview Free Entry Class', description: 'A class whose entry is free.', daily_start: '10:00', daily_end: '19:00',
+  early_bird_until: null, early_bird_percent: null, is_active: true, notes: null, created_at: at(addDays(TODAY, -10), '09:00'), deleted: false,
+  days: classDays.map(day => ({ day, capacity: null })), store_ids: ['st-north'],
+  options: [{ id: F_VIP, name: '3 Days', days_count: 3, price: 94, is_active: true, sort_order: 1 }],
+});
+guests.push(
+  guest({ id: 'g-free-1', event_id: FREE, name: 'Free Entry One', days: [gday(D1)] }),
+  guest({ id: 'g-free-2', event_id: FREE, name: 'Free Entry Two', days: [gday(D2), gday(D3)] }));
+const entryState: Record<string, { paid: boolean; website: boolean }> = { [CLASS]: { paid: true, website: true }, [FREE]: { paid: false, website: false } };
+const entryIds = (id: string) => (id === CLASS ? { vip: VIP, std: STD, up: UPGRADE } : { vip: F_VIP, std: F_STD, up: F_UP });
+const NO_PROBLEM = null as string | null;
+const SET_PROBLEM = 'The VIP ticket needs a price and must cover every day of the event first.';
+const UNPAID = () => {
+  const few = [
+    { person_id: 'pp-u1', name: 'Online Wanda', phone: '+61 491 570 156', email: 'wanda@example.com', days: classDays, signed_up_at: at(TODAY, '09:12'), vip_wanted: true, entry: 'unpaid', waiting: null },
+    { person_id: 'pp-u2', name: 'Online Ben', phone: '+61 491 570 157', email: 'ben@example.com', days: [D1], signed_up_at: at(TODAY, '08:40'), vip_wanted: false, entry: 'unpaid', waiting: 'paynow' },
+    { person_id: 'pp-u3', name: 'Online Chloe', phone: '+61 491 570 158', email: null, days: [D2, D3], signed_up_at: at(TODAY, '08:05'), vip_wanted: false, entry: 'pending', waiting: null },
+    { person_id: 'pp-u4', name: 'Online Dev', phone: null, email: 'dev@example.com', days: classDays, signed_up_at: at(addDays(TODAY, -1), '21:30'), vip_wanted: false, entry: 'unpaid', waiting: 'hitpay' },
+  ];
+  return unpaidMode === 'many' ? [...few,
+    { person_id: 'pp-u5', name: 'Online Emi', phone: '+61 491 570 159', email: 'emi@example.com', days: [D3], signed_up_at: at(addDays(TODAY, -1), '20:10'), vip_wanted: false, entry: 'unpaid', waiting: 'bank' },
+    { person_id: 'pp-u6', name: 'Online Finn', phone: '+61 491 570 006', email: null, days: [D1, D2], signed_up_at: at(addDays(TODAY, -1), '19:45'), vip_wanted: true, entry: 'unpaid', waiting: null },
+    { person_id: 'pp-u7', name: 'Online Gina', phone: '+61 491 570 110', email: 'gina@example.com', days: [D2], signed_up_at: at(addDays(TODAY, -2), '10:00'), vip_wanted: false, entry: 'unpaid', waiting: null }]
+    : unpaidMode === 'none' ? [] : few;
+};
+const entryAnswer = (eventId: string) => {
+  const e = events.find(x => x.id === eventId)!;
+  const st = entryState[eventId];
+  const ids = entryIds(eventId);
+  const opt = (id: string) => e.options.find(x => x.id === id);
+  const vip_price = opt(ids.vip)?.price ?? null;
+  // 561 only (?entry=v561): none of the keys 564 added.
+  const free = { paid_entry: false };
+  if (!st) return entryMode === 'v561' ? free : { ...free, website: false, can_set: isManager, set_problem: 'This event has no website settings yet.', vip_price: null, unpaid: [] };
+  const news = { website: st.paid && st.website, can_set: isManager, set_problem: st.paid ? NO_PROBLEM : entryMode === 'problem' ? SET_PROBLEM : NO_PROBLEM,
+    vip_price, unpaid: eventId === CLASS && st.paid && st.website ? UNPAID() : [] };
+  if (!st.paid) return entryMode === 'v561' ? free : { ...free, ...news };
   const on = (id: string) => guests.some(g => g.id === id && g.status === 'registered');
-  return {
-    paid_entry: true, standard_option_id: STD, upgrade_option_id: UPGRADE, vip_option_id: VIP,
-    standard_price: o(STD).price, upgrade_price: o(UPGRADE).price, vip_price: o(VIP).price, standard_on_sale: o(STD).is_active,
-    upgrades: [{ guest_id: 'g-class-4', standard_guest_id: 'g-class-3', standard_invoice_no: 'INV-2026-9203', standard_paid: true, standard_foc: false },
+  const base = {
+    paid_entry: true, standard_option_id: ids.std, upgrade_option_id: ids.up, vip_option_id: ids.vip,
+    standard_price: opt(ids.std)!.price, upgrade_price: opt(ids.up)!.price, vip_price, standard_on_sale: opt(ids.std)!.is_active,
+    upgrades: eventId !== CLASS ? [] : [{ guest_id: 'g-class-4', standard_guest_id: 'g-class-3', standard_invoice_no: 'INV-2026-9203', standard_paid: true, standard_foc: false },
       { guest_id: 'g-class-10', standard_guest_id: 'g-class-9', standard_invoice_no: 'INV-2026-9207', standard_paid: false, standard_foc: true }],
-    foc: ['g-class-8'],
-    web_free: [{ guest_id: 'g-class-6', signed_up_at: at(addDays(TODAY, -1), '20:15'), ticket_guest_id: null },
+    foc: eventId === CLASS ? ['g-class-8'] : [],
+    web_free: eventId !== CLASS ? [] : [{ guest_id: 'g-class-6', signed_up_at: at(addDays(TODAY, -1), '20:15'), ticket_guest_id: null },
       { guest_id: 'g-class-7', signed_up_at: at(TODAY, '08:05'), ticket_guest_id: 'g-class-1' }].filter(x => on(x.guest_id)),
-    web_again: [{ guest_id: 'g-class-5', at: at(TODAY, '08:30'), days: [D1, D2] }],
+    web_again: eventId === CLASS ? [{ guest_id: 'g-class-5', at: at(TODAY, '08:30'), days: [D1, D2] }] : [],
   };
+  return entryMode === 'v561' ? base : { ...base, ...news };
+};
+const entrySave = (a: { p_event_id: string; p_paid: boolean; p_price: number | null; p_website: boolean }) => {
+  if (!isManager) refuse('Only an Owner, Admin or Manager can set up events');
+  const e = findEvent(a.p_event_id); mustRun(e);
+  const st = entryState[a.p_event_id] ?? refuse('This event has no website settings yet.');
+  const ids = entryIds(a.p_event_id);
+  const vip = e.options.find(o => o.id === ids.vip)!.price;
+  let s = e.options.find(o => o.id === ids.std), u = e.options.find(o => o.id === ids.up);
+  if (!st.paid && !a.p_paid) return entryAnswer(e.id);
+  if (a.p_paid) {
+    if (!st.paid && entryMode === 'problem') refuse(SET_PROBLEM);
+    if (a.p_price === null || a.p_price <= 0 || Math.round(a.p_price * 100) / 100 !== a.p_price) refuse('Give the entry price in dollars and cents, more than zero.');
+    if (a.p_price! >= vip) refuse(`The entry price must be less than the VIP price (S$${vip.toFixed(2)}).`);
+  }
+  if (st.paid && (!a.p_paid || s!.price !== a.p_price || u!.price !== Math.round((vip - (a.p_price ?? 0)) * 100) / 100)) {
+    const sold = guests.filter(g => g.event_id === e.id && g.source === 'ticket' && (g.ticket_option_id === ids.std || g.ticket_option_id === ids.up)
+      && (g.status === 'registered' || (g.cancelled_reason ?? '').startsWith('Upgraded to VIP'))).length;
+    if (sold > 0) refuse(`${sold === 1 ? '1 person' : `${sold} people`} already ${sold === 1 ? 'has' : 'have'} a "Standard" or "VIP upgrade" ticket, so the entry price stays as it is, and the entry stays paid. Cancel or refund those first.`);
+  }
+  if (!a.p_paid) { s!.is_active = false; u!.is_active = false; st.paid = false; st.website = false; return entryAnswer(e.id); }
+  const upgrade = Math.round((vip - a.p_price!) * 100) / 100;
+  if (!s) { s = { id: ids.std, name: 'Standard', days_count: 3, price: a.p_price!, is_active: true, sort_order: 2 }; e.options.push(s); }
+  if (!u) { u = { id: ids.up, name: 'VIP upgrade', days_count: 3, price: upgrade, is_active: true, sort_order: 3 }; e.options.push(u); }
+  Object.assign(s, { price: a.p_price!, is_active: true }); Object.assign(u, { price: upgrade, is_active: true });
+  st.paid = true; st.website = !!a.p_website;
+  return entryAnswer(e.id);
 };
 
 // ── website orders (372) ───────────────────────────────────────────────────
@@ -803,16 +874,24 @@ const rpcs: Record<string, (a: any) => unknown> = {
   // 436: the event's own website, for Anniversary Open Days: its first ticket
   // guest is a VIP, one person waits to be matched, two VIP orders, the
   // Website tab's settings, keys and test rows. Gifts and keys change memory.
-  event_entry: ({ p_event_id }) => { mustRun(findEvent(p_event_id)); return p_event_id === CLASS ? classEntry() : { paid_entry: false }; },
+  event_entry: ({ p_event_id }) => { mustRun(findEvent(p_event_id)); return entryAnswer(p_event_id); },
+  event_entry_save: a => entrySave(a),
+  event_web_vip_link: ({ p_person_id }) => ({ ok: true, upgrade_token: `preview-token-${p_person_id}` }),
   event_web_guest_extras: ({ p_event_id }) => {
-    if (p_event_id === CLASS) return {
-      settings: { store_id: 'st-north', store_name: 'North Store', vip_option_id: VIP, mode: 'live', code: 'PREVIEW-CLASS', venue: null,
+    if (p_event_id === CLASS || p_event_id === FREE) return {
+      settings: { store_id: 'st-north', store_name: 'North Store', vip_option_id: entryIds(p_event_id).vip, mode: 'live', code: p_event_id === CLASS ? 'PREVIEW-CLASS' : 'PREVIEW-FREE', venue: null,
         site_url: 'https://seminar.example.com', gift_store_access: true },
-      guests: guests.filter(g => g.event_id === CLASS && (g.source === 'free' || g.ticket_option_id === VIP)).map(g => ({ guest_id: g.id, person_id: null,
+      guests: guests.filter(g => g.event_id === p_event_id && (g.source === 'free' || g.ticket_option_id === entryIds(p_event_id).vip)).map(g => ({ guest_id: g.id, person_id: null,
         website: g.source === 'free', is_test: false, registration_id: g.source === 'free' ? `REG-PREVIEW-${g.id}` : null, position: g.source === 'free' ? 1 : null,
         group_size: g.source === 'free' ? 1 : null, parked: false, vip: g.source === 'free' ? null : 'paid', vip_guest: g.source !== 'free', vip_invoice_no: null,
         vip_waiting: null, hold: null, closed: false, match: null, referral: null, upgrade_token: null, vip_link_ready: false, gift: previewGifts[g.id] ?? null })),
-      holds: [], gift_choices: [], can_close_holds: isManager, can_undo_gifts: isManager };
+      // 564: one person paid the entry fee online and is not on the list until they are matched.
+      holds: p_event_id !== CLASS ? [] : [{ person_id: 'pp-entry', guest_id: null, registration_id: 'REG-PREVIEW-ENTRY', position: 1, group_size: 1,
+        held_at: new Date().toISOString(), reason: 'phone_in_use', full_name: 'Entry Payer', phone: '+61 491 570 313', email: 'entrypayer@example.com',
+        days: [D1, D2], vip_waiting: true, vip_payment: true, vip_checkout: null, payment_ticket: 'standard', on_list: false,
+        candidates: CUSTOMERS.filter(c => c.id === 'c-05').map(c => ({ customer_id: c.id, full_name: c.full_name, phone: c.phone,
+          email: c.email, created_at: '2026-01-01T00:00:00Z', phone_matches: true, email_matches: false, name_matches: false })) }],
+      gift_choices: [], can_close_holds: isManager, can_undo_gifts: isManager };
     if (p_event_id !== 'ev-open-days') return { settings: null, guests: [], holds: [], gift_choices: [], can_close_holds: isManager, can_undo_gifts: isManager };
     const vip = guests.find(g => g.event_id === p_event_id && g.source === 'ticket' && g.status === 'registered');
     return {
@@ -850,7 +929,33 @@ const rpcs: Record<string, (a: any) => unknown> = {
   event_registration_attach: () => ({ ok: true, vip_orders: [] }),
   event_registration_create_customer: () => ({ ok: true, vip_orders: [] }),
   event_registration_close: () => { if (!isManager) refuse('Your role cannot do this.'); return { ok: true }; },
-  event_vip_orders_list: ({ p_event_id }) => (p_event_id !== 'ev-open-days' ? { settings: null, orders: [], can_close: false } : {
+  event_vip_orders_list: ({ p_event_id }) => (p_event_id === CLASS ? {
+    settings: { mode: 'live', code: 'PREVIEW-CLASS', store_name: 'North Store', hitpay_method_name: 'HitPay (online)',
+      paynow_method_name: 'PayNow', bank_method_name: 'Bank Transfer' },
+    can_close: isManager,
+    // 564: a mixed order (a VIP and a Standard ticket, the buyer typed S$100), the entry fee of someone still to match, and a VIP upgrade.
+    orders: [
+      { id: 'vo-c1', order_id: 'VIP-PREVIEW-MIXED01', provider: 'paynow', status: 'recorded', is_test: false, livemode: true,
+        unit_amount: 94, quantity: 2, amount_total: 104, amount_paid: 100, payer_name: 'Customer One', payer_email: 'customer1@tests.invalid',
+        payer_phone: '+61 491 570 156', checkout_opened_at: null, expires_at: null, expired: false, paid_at: null, paid_on: D1, reference: 'PN 8841',
+        review_reason: null, refusal: null, waiting_for_match: false, test_note: null, test_would: null, refunded_total: 0, refund_noted_at: null,
+        refund_covered: false, created_at: new Date().toISOString(),
+        people: [{ person_id: 'pp-c1', position: 1, name: 'Customer One', match: 'exact', customer_id: 'c-01', customer_name: 'Customer One', days: classDays, ticket: 'vip', amount: 94 },
+                 { person_id: 'pp-c2', position: 2, name: 'Class Guest Friend', match: 'exact', customer_id: 'c-06', customer_name: 'Customer Six', days: [D1], ticket: 'standard', amount: 10 }] },
+      { id: 'vo-c2', order_id: 'VIP-PREVIEW-ENTRY02', provider: 'hitpay', status: 'needs_review', is_test: false, livemode: true,
+        unit_amount: 94, quantity: 1, amount_total: 10, amount_paid: 10, payer_name: 'Entry Payer', payer_email: 'entrypayer@example.com',
+        payer_phone: '+61 491 570 313', checkout_opened_at: new Date().toISOString(), paid_at: new Date().toISOString(), paid_on: D1, reference: null,
+        review_reason: 'Person 1 on this order is still to be matched to a customer (Guests, To match)', refusal: null, waiting_for_match: true,
+        test_note: null, test_would: null, refunded_total: 0, refund_noted_at: null, refund_covered: false, created_at: new Date().toISOString(),
+        people: [{ person_id: 'pp-entry', position: 1, name: 'Entry Payer', match: 'held', customer_id: null, customer_name: null, days: [D1, D2], ticket: 'standard', amount: 10 }] },
+      { id: 'vo-c3', order_id: 'VIP-PREVIEW-UPGRD03', provider: 'hitpay', status: 'recorded', is_test: false, livemode: true,
+        unit_amount: 94, quantity: 1, amount_total: 84, amount_paid: 84, payer_name: 'Customer Three', payer_email: 'customer3@tests.invalid',
+        payer_phone: null, checkout_opened_at: new Date().toISOString(), paid_at: new Date().toISOString(), paid_on: D1, reference: null,
+        review_reason: null, refusal: null, waiting_for_match: false, test_note: null, test_would: null, refunded_total: 0, refund_noted_at: null,
+        refund_covered: false, created_at: new Date().toISOString(),
+        people: [{ person_id: 'pp-c3', position: 1, name: 'Customer Three', match: 'exact', customer_id: 'c-03', customer_name: 'Customer Three', days: classDays, ticket: 'upgrade', amount: 84 }] },
+    ],
+  } : p_event_id !== 'ev-open-days' ? { settings: null, orders: [], can_close: false } : {
     settings: { mode: 'record_only', code: 'OPEN-DAYS-2026', store_name: 'North Store', hitpay_method_name: 'HitPay (online)',
       paynow_method_name: 'PayNow', bank_method_name: 'Bank Transfer' },
     can_close: isManager,
