@@ -35,8 +35,8 @@ create function fp564.sell(opt text, nm text, n int) returns uuid language sql a
       'event_days', fp564.x('days')::jsonb, 'attendees', jsonb_build_array(jsonb_build_object('name', nm, 'phone', fp564.ph(n)) || case when opt = 'std' then jsonb_build_object('days', fp564.x('days')::jsonb - 1) else '{}' end))),
     jsonb_build_object('business_date', public.sg_today(), 'manual_discount', 0, 'request_id', gen_random_uuid())) $$;
 create function fp564.pay(inv uuid) returns text language sql as $$
-  select public.record_invoice_settlement(inv, jsonb_build_object('arrangements', '[]'::jsonb, 'receipts', jsonb_build_array(jsonb_build_object('key', 'line-0', 'payment_method_id', fp564.x('cash'),
-    'amount', (select total_amount from public.invoices where id = inv), 'payment_date', public.sg_today()))), gen_random_uuid())->>'status' $$;
+  select case when (public.record_invoice_settlement(inv, jsonb_build_object('arrangements', '[]'::jsonb, 'receipts', jsonb_build_array(jsonb_build_object('key', 'line-0', 'payment_method_id', fp564.x('cash'),
+    'amount', (select total_amount from public.invoices where id = inv), 'payment_date', public.sg_today()))), gen_random_uuid())->>'remaining_due')::numeric = 0 then 'paid' else 'not paid' end $$;
 -- The website's messages, as the edge function hands them in.
 create function fp564.web(typ text, body jsonb) returns jsonb language sql security definer as $$
   select public.event_web_call(fp564.x('hash'), case when typ in ('event_info', 'person', 'sync') then null else gen_random_uuid() end, typ, jsonb_build_object('type', typ, 'event', fp564.x('code')) || body) $$;
@@ -175,13 +175,15 @@ q "select fp564.reg('Ben', 12); select fp564.checkout('ben1', '{}', array['Ben']
 start_race; for i in 1 2 3 4 5; do web "paid('ben1', '{}', array['Ben'], 1000)"; done; finish
 check "$(says); $(q "select fp564.who('Ben %')"); $(q "select count(*) || ' of S\$' || sum(i.paid_amount) from public.event_guests g join public.invoices i on i.id = g.invoice_id where g.name = 'Ben Race'"); $(errs) errors" "5 invoiced; Ben Race Standard; 1 of S\$10.00; 0 errors" "P2 one payment reported 5 times at once: one invoice, and everyone gets its answer"
 
-# P3 the fee paid online while the counter sells the same person a ticket (at once, and each a little later than the other)
-t=0; for d in "0 0 std" "0 0.1 std" "0.1 0 std" "0 0 vip"; do t=$((t + 1)); set -- $d
+# P3 the fee paid online while the counter sells the same person a ticket (at once, each a little later than the other, and
+# the counter well before: a sale takes longer than a payment message)
+t=0; for d in "0 0 std" "0 0.1 std" "0.1 0 std" "0 0 vip" "0.5 0 std" "0.5 0 vip"; do t=$((t + 1)); set -- $d
   q "select fp564.reg('Cat$t', $((20 + t))); select fp564.checkout('cat$t', '{}', array['Cat$t'])" >/dev/null
   start_race; web "paid('cat$t', '{}', array['Cat$t'], 1000)" "$1"; racer authenticated "select 'counter ' || fp564.pay(fp564.sell('$3', 'Cat$t Race', $((20 + t))));" "$2"; finish
-  R="$(q "select (fp564.o('cat$t')).status") $(cat "$T/out.2" | grep -c '^counter paid' || true)"; case "$R" in "invoiced 0"|"needs_review 1") F=fits;; *) F="$R";; esac
-  check "$F, $(q "select count(*) from public.event_guests where name = 'Cat$t Race' and status = 'registered'") on the list, $(dead) deadlocks" "fits, 1 on the list, 0 deadlocks" "P3 the fee online and a $3 ticket at the counter ($t of 4): one of them; the money online ${R% *}"
+  R="$(q "select (fp564.o('cat$t')).status") $(cat "$T/out.2" | grep -c '^DONE' || true)"; case "$R" in "invoiced 0"|"needs_review 1") F=fits;; *) F="$R";; esac  # DONE: the sale was saved (a second ticket is refused as it is saved)
+  check "$F, $(q "select count(*) filter (where g.status = 'registered') || ' on the list, ' || count(*) filter (where i.status = 'paid') || ' paid invoice' from public.event_guests g left join public.invoices i on i.id = g.invoice_id where g.name = 'Cat$t Race'"), $(dead) deadlocks" "fits, 1 on the list, 1 paid invoice, 0 deadlocks" "P3 the fee online and a $3 ticket at the counter ($t of 6): one of them; the money online ${R% *}"
 done
+check "$(q "select string_agg((fp564.o('cat' || t)).status, ', ' order by t) from generate_series(5, 6) t")" "needs_review, needs_review" "P3 with the counter first, the money online waits for a Manager both times"
 
 # P4 two orders for the same two people, asked in opposite order; then both paid at once
 q "select fp564.reg('Dee', 31); select fp564.reg('Dot', 32)" >/dev/null

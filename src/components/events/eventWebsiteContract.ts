@@ -99,7 +99,8 @@ export type VipState = 'none' | 'pending' | 'paid' | 'refunded';
 
 /**
  * What a person's place at the event stands on, VIP or not (section 6, ENTRY FEE).
- *  free       on the guest list, nothing to pay (registered free, or let in free by the team)
+ *  free       on the guest list, nothing to pay (registered free, or let in free by the team; or on it by another sign-up
+ *             or ticket of theirs, of which this sign-up says no more: section 6, PRIVACY)
  *  unpaid     NOT on the guest list yet: the entry fee (or VIP) is still to be paid
  *  pending    a payment for their place is waiting (a checkout open, a PayNow / bank transfer a Manager has not
  *             confirmed, or a paid order waiting for staff)
@@ -604,8 +605,12 @@ export interface PersonView {
   vip: VipState;
   /** They can become VIP now, for vip_price_cents. */
   can_upgrade: boolean;
-  /** Why not, when can_upgrade is false. */
-  reason: 'already_vip' | 'payment_waiting' | 'cancelled' | 'vip_off_sale' | 'closed' | null;
+  /**
+   * Why not, when can_upgrade is false. 'other_record': they are on the guest list by another sign-up, or by a ticket sold
+   * at the counter. Say that they are registered and no more: nothing is sold on this link, `days` are the ones this
+   * sign-up chose, and for VIP or other days they contact the team (section 6, PRIVACY).
+   */
+  reason: 'already_vip' | 'other_record' | 'payment_waiting' | 'cancelled' | 'vip_off_sale' | 'closed' | null;
   /** (These four are missing from an app before 22 Dec 2026: 'free', false, null, and the answer's vip_price_cents.) */
   entry: EntryState;
   /** They can pay the entry fee now (entry 'unpaid', and the website takes it), for entry_price_cents. */
@@ -654,7 +659,8 @@ export type VipRefusal =
   | 'person_cancelled'
   | 'person_not_found' // a token the app does not know (or of another event)
   | 'entry_off_sale' // an entry fee this website does not take now
-  | 'nothing_to_pay' // an entry fee for someone who is on the guest list already (free, or paid)
+  | 'nothing_to_pay' // an entry fee for someone who is on the guest list already (free, or paid), or VIP for someone who is
+  // on it by another sign-up or ticket ('other_record')
   | 'livemode_mismatch' // a sandbox payment with the live key, or a live one with the test key
   | 'id_reused'; // the order id was used before with other people or another amount
 
@@ -901,6 +907,9 @@ export interface ErrorAnswer {
 //  * No answer ever says whether a phone or email belongs to a customer, or carries a capacity, a count of guests,
 //    or anyone's details beyond what the website itself sent (sync excepted: it lists the event's people, as
 //    web-ticket-order's sync does today, for the Google Sheet the team keeps).
+//  * A personal link answers for its own sign-up only. Whoever knows a guest's name and phone can sign up as them, so of
+//    that guest's other sign-up or ticket their link says that they are registered ('other_record'), and not whether that
+//    one is Standard, VIP or free, nor its days.
 //  * Logs on both sides: type, event code, request id, status/error, field path, durations. Never a name, phone,
 //    email, upgrade token, key, planning answer or HitPay payload.
 //
@@ -921,7 +930,8 @@ export interface ErrorAnswer {
 //  * The form sends the price it showed (registration.entry_price_cents). A form opened while registration was free is
 //    answered 'price_changed' once it is not, so nobody is asked for money they were not shown.
 //  * Nobody pays twice: someone on the guest list already (registered free before there was a fee, paid here, or sold a
-//    ticket at the counter) is "already registered". Someone who signed up and never paid signs up again as new.
+//    ticket at the counter) is "already registered". Someone who signed up and never paid signs up again as new. Someone
+//    the team took off the list is "already registered" too: they wait for the team, and are asked for no payment.
 //  * Someone whose Standard ticket is paid pays only the rest for VIP: person.vip_price_cents, by upgrade_tokens.
 //  * A buyer may change their mind before they pay (Standard to VIP, or a PayNow transfer instead of HitPay). While the
 //    fee is taken, a new vip_checkout or vip_transfer replaces an open, unpaid checkout when it names everyone on that
