@@ -1024,6 +1024,56 @@ export function vipLimitProblem(typed: string, p: VipPlaces): string | null {
   return null;
 }
 
+// ── paid entry (561) ───────────────────────────────────────────────────────
+/**
+ * What event_entry answers for an event with paid entry (the January 2027 seminar): its Standard ticket, the VIP
+ * ticket and the VIP upgrade with their prices, who is VIP by an upgrade, and the website's free sign-ups, which staff
+ * look at and nothing charges. Null: the event's entry is free as before, or the database is without 561.
+ */
+export interface EventEntry {
+  standard_option_id: string; upgrade_option_id: string; vip_option_id: string | null;
+  standard_price: number; upgrade_price: number; vip_price: number | null;
+  standard_on_sale: boolean;
+  /**
+   * Each VIP who had a Standard ticket before, by guest id: the Standard record it stands on, and whether that ticket is
+   * paid (then VIP was the upgrade), or was free (FOC: then VIP was the full price).
+   */
+  upgrades: Record<string, { standard_guest_id: string; standard_invoice_no: string | null; standard_paid: boolean; standard_foc: boolean }>;
+  /** Standard guests let in free (FOC), by guest id. */
+  foc: Record<string, true>;
+  /** Each free website sign-up still on the list, by guest id: the ticket guest who is the same person, if any. */
+  web_free: Record<string, { signed_up_at: string | null; ticket_guest_id: string | null }>;
+  /** Ticket guests who signed up on the website as well, by guest id: the days they chose there last. */
+  web_again: Record<string, { at: string | null; days: string[] }>;
+}
+export function normalizeEventEntry(v: any): EventEntry | null {
+  if (!v || typeof v !== 'object' || v.paid_entry !== true || !v.standard_option_id || !v.upgrade_option_id) return null;
+  const byGuest = <T,>(rows: unknown, f: (r: any) => T): Record<string, T> =>
+    Object.fromEntries(arr(rows).filter(r => r?.guest_id).map(r => [String(r.guest_id), f(r)]));
+  return {
+    standard_option_id: String(v.standard_option_id), upgrade_option_id: String(v.upgrade_option_id), vip_option_id: str(v.vip_option_id),
+    standard_price: num(v.standard_price), upgrade_price: num(v.upgrade_price), vip_price: numOrNull(v.vip_price),
+    standard_on_sale: v.standard_on_sale === true,
+    upgrades: byGuest(v.upgrades, r => ({
+      standard_guest_id: String(r.standard_guest_id ?? ''), standard_invoice_no: str(r.standard_invoice_no), standard_paid: r.standard_paid === true, standard_foc: r.standard_foc === true })),
+    foc: Object.fromEntries(arr(v.foc).filter(Boolean).map(id => [String(id), true as const])),
+    web_free: byGuest(v.web_free, r => ({ signed_up_at: str(r.signed_up_at), ticket_guest_id: str(r.ticket_guest_id) })),
+    // The latest of each person's sign-ups stands (they come oldest first).
+    web_again: byGuest(v.web_again, r => ({ at: str(r.at), days: arr(r.days).map(d => dateOnly(d) ?? '').filter(Boolean).sort() })),
+  };
+}
+/** A Standard ticket's guest: their days are changed here, not on the invoice. */
+export const isStandardGuest = (entry: EventEntry | null, g: Pick<Guest, 'source' | 'ticket_option_id'>): boolean =>
+  !!entry && g.source === 'ticket' && g.ticket_option_id === entry.standard_option_id;
+/** How a ticket guest's ticket is paid: someone let in free is FOC whatever else is on their invoice, also before it is confirmed. */
+export const guestPayment = (entry: EventEntry | null, g: Pick<Guest, 'guest_id' | 'invoice_status'>): { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted' } => {
+  const status = entry?.foc[g.guest_id] ? 'completed_foc' : g.invoice_status;
+  return { label: paymentLabel(status), tone: paymentTone(status) };
+};
+/** A Standard record put aside: the person is VIP by an upgrade, on a record of its own. */
+export const isUpgradedAway = (entry: EventEntry | null, g: Guest): boolean =>
+  isStandardGuest(entry, g) && g.status === 'cancelled' && (g.cancelled_reason ?? '').startsWith('Upgraded to VIP');
+
 // The Website tab (event_web_settings_get).
 export interface WebSettings {
   event_id: string; code: string; mode: WebOrderMode; venue: string | null;

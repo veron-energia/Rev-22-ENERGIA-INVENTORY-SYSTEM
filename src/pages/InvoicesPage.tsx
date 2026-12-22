@@ -46,6 +46,8 @@ import { correctionFingerprint, REVIEW_AGAIN_MESSAGE } from '../lib/invoices/cor
 import { withRentalDueBack, blankDueBackHint, correctionRentalNote, RENTAL_FOLLOWS_HINT, correctionSpecialNote, SPECIAL_FOLLOWS_HINT } from '../lib/special/rentalFollows';
 import { InvoiceSearchSelect } from '../components/invoices/InvoiceSearchSelect';
 import { TicketVipPlaces } from '../components/events/VipPlaces';
+import { EntryTicketNote, PersonDays, UpgradeGuests, entryLineProblem, entryPerson, peopleForTicket } from '../components/events/EntryTicket';
+import type { EntryTicketKind, TicketPerson } from '../components/events/EntryTicket';
 import { PaymentQrPopup, PaymentQrLineAction } from '../components/invoices/PaymentQrPopup';
 import { paymentQrFor } from '../lib/invoices/paymentQr.mjs';
 import '../components/invoices/invoice-controls.css';
@@ -143,15 +145,14 @@ interface LineDraft { invoice_item_id?: string; unit_price?: number; saved_topup
   // server keeps these, so the preview shows them rather than recomputing.
   saved_money?: { line_total: number; line_discount: number; foc_amount: number }; }
 
-// A person on an event ticket. guest_id keeps a saved person (and their
-// check-ins) when the invoice is corrected.
-interface TicketPerson { guest_id?: string; name: string; phone?: string; customer_id?: string }
 // A ticket option the invoice can carry (event_ticket_options_for_sale), or
 // the option a saved line already has (invoice_event_guests).
 interface TicketOption {
   option_id: string; option_name: string; days_count: number; price: number; unit_price: number;
   early_bird: boolean; early_bird_until: string | null; event_id: string; event_name: string;
   days: { day: string; capacity: number | null; registered: number }[];
+  /** 561: in an event with paid entry, which ticket it is. Null for every other event. */
+  kind?: EntryTicketKind | null;
 }
 const shortDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short' });
 
@@ -763,8 +764,14 @@ const InvoicesPage: React.FC = () => {
   // The first person on a new ticket is the invoice's customer, as a start.
   const firstTicketPerson = (): TicketPerson => {
     const c = cCustomer ? customerById[cCustomer] : null;
-    return c ? { name: c.full_name ?? '', phone: c.phone ?? '', customer_id: c.id } : { name: '' };
+    return c ? { name: c.full_name ?? '', phone: c.phone ?? '', customer_id: c.id, linked_as: c.full_name ?? '' } : { name: '' };
   };
+  // 561: a Standard ticket or a VIP upgrade has one price, and no discount. FOC lets the people on a Standard ticket in
+  // free, all of its line together (the Owner, 22 Dec 2026); an upgrade is never free.
+  const ticketKind = (l: LineDraft) => (l.kind === 'event_ticket' ? ticketOption(l.event_ticket_option_id)?.kind : null);
+  const onePrice = (l: LineDraft) => ticketKind(l) === 'standard' || ticketKind(l) === 'upgrade';
+  const wholeFoc = (l: LineDraft): LineDraft => ticketKind(l) === 'standard' && (l.discount === 'foc' || (l.foc_quantity ?? 0) > 0)
+    ? { ...l, foc_quantity: Math.max(1, l.quantity) } : l;
 
   // Reward-voucher choices for any Premium Bundle line currently selected.
   // Loaded once per bundle and cached; mirrors the old Buy Credit chooser:
@@ -1008,9 +1015,9 @@ const InvoicesPage: React.FC = () => {
     `${v.name} — ${v.voucher_kind === 'fixed_discount' ? money(v.discount_amount ?? 0) + ' off' : `${v.discount_percent}% off${v.max_discount_cap ? ` (cap ${money(v.max_discount_cap)})` : ''}`}`
     + (voucherCategory(v) === 'birthday' && v.birthday_rule ? ` · ${BIRTHDAY_RULE_LABELS[v.birthday_rule].toLowerCase()}` : '');
   // The discounts a line may carry (owner, 3 Oct 2026): see discountChoicesFor.
-  const discountChoicesOf = (l: LineDraft): DiscountChoice[] => discountChoicesFor(l.kind,
+  const discountChoicesOf = (l: LineDraft): DiscountChoice[] => ticketKind(l) === 'upgrade' ? [] : discountChoicesFor(l.kind,
     { thirdParty: l.kind === 'product' && !!l.product_id && isThirdParty(l.product_id), inventoryManager: profile?.role === 'inventory_manager',
-      notOwnerOrManager: !isOwnerOrManager(profile?.role) });
+      notOwnerOrManager: !isOwnerOrManager(profile?.role) }).filter(c => c === '' || c === 'foc' || !onePrice(l));
   // What the line's Discount select lists: those, less a voucher category
   // with nothing on offer today, unless the line already has it.
   const discountOptionsOf = (l: LineDraft): DiscountChoice[] => discountChoicesOf(l)
@@ -1150,8 +1157,10 @@ const InvoicesPage: React.FC = () => {
         setCErr(`${label}: choose ${o.days_count} day${o.days_count === 1 ? '' : 's'}.`); return;
       }
       if ((l.attendees ?? []).length === 0 || (l.attendees ?? []).some(a => !a.name.trim())) {
-        setCErr(`${label}: give the name of every person.`); return;
+        if (ticketKind(l) !== 'upgrade') { setCErr(`${label}: give the name of every person.`); return; }
       }
+      const entryNeeds = entryLineProblem(ticketKind(l), l.attendees ?? []);
+      if (entryNeeds) { setCErr(`${label}: ${entryNeeds}`); return; }
     }
     // Choice-group completeness check (client-side; server re-validates).
     for (const l of activeLines) {
@@ -1254,7 +1263,8 @@ const InvoicesPage: React.FC = () => {
       ? { kind: 'event_ticket', event_ticket_option_id: l.event_ticket_option_id,
           quantity: (l.attendees ?? []).length, event_days: [...(l.event_days ?? [])].sort(),
           attendees: (l.attendees ?? []).map(a => ({ ...(a.guest_id ? { guest_id: a.guest_id } : {}),
-            name: a.name.trim(), phone: a.phone?.trim() || null, customer_id: a.customer_id || null })),
+            name: a.name.trim(), phone: a.phone?.trim() || null, customer_id: a.customer_id || null,
+            ...entryPerson(a, ticketKind(l), a.guest_id ? savedDraftOf(l)?.attendees?.find(x => x.guest_id === a.guest_id) : undefined) })),
           ...ovr(l), ...disc(l) }
       : l.kind === 'special_product'
       ? { kind: 'special_product', special_product_id: l.special_product_id, quantity: l.quantity, ...ovr(l), ...disc(l) }
@@ -1607,7 +1617,10 @@ const InvoicesPage: React.FC = () => {
           // One person per person paid for: a missing name is left blank to be
           // filled in, never taken as fewer people.
           attendees: [
-            ...((saved?.guests ?? []) as any[]).map(g => ({ guest_id: g.guest_id, name: g.name ?? '', phone: g.phone ?? '', customer_id: g.customer_id ?? undefined })),
+            ...((saved?.guests ?? []) as any[]).map(g => ({ guest_id: g.guest_id, name: g.name ?? '', phone: g.phone ?? '', customer_id: g.customer_id ?? undefined,
+              // 561: a Standard ticket's own days, and the upgrade it became or stands on.
+              ...(saved?.kind ? { linked_as: g.name ?? '', upgrade_of: g.upgrade_of ?? undefined, upgraded_by: g.upgraded_by ?? undefined } : {}),
+              ...(saved?.kind === 'standard' ? { days: ((g.days ?? []) as string[]).map(d => String(d).slice(0, 10)) } : {}) })),
             ...Array.from({ length: Math.max(0, it.quantity - ((saved?.guests ?? []) as any[]).length) }, () => ({ name: '' })),
           ],
           quantity: it.quantity, line_voucher_id: '', selections: {}, ...ovr, ...disc });
@@ -1632,7 +1645,7 @@ const InvoicesPage: React.FC = () => {
     // A saved ticket keeps its option in the form even when it is no longer on sale.
     setKeptTicketOptions(((detailEvent?.lines ?? []) as any[]).map(x => ({
       option_id: x.option_id, option_name: x.option_name, days_count: Number(x.days_count), price: 0, unit_price: 0,
-      early_bird: false, early_bird_until: null, event_id: x.event_id, event_name: x.event_name,
+      early_bird: false, early_bird_until: null, event_id: x.event_id, event_name: x.event_name, kind: x.kind ?? null,
       days: ((x.event_days ?? []) as string[]).map(d => ({ day: String(d).slice(0, 10), capacity: null, registered: 0 })) })));
     setCStore(detail.store_id);
     setCBusinessDate((detail as any).business_date ?? ''); setCNotes((detail as any).notes ?? '');
@@ -2634,10 +2647,15 @@ const InvoicesPage: React.FC = () => {
   const ticketDetail = (it: any): { days: string; people: string } | null => {
     if (it.line_kind !== 'event_ticket') return null;
     const saved = ((detailEvent?.lines ?? []) as any[]).find(x => x.invoice_item_id === it.id);
-    const days = ((it.event_days ?? []) as string[]).map(d => shortDay(String(d).slice(0, 10))).join(', ');
+    const listed = (ds: unknown) => ((ds ?? []) as string[]).map(d => shortDay(String(d).slice(0, 10))).join(', ');
+    // 561: each person on a Standard ticket has days of their own.
+    if (saved?.kind === 'standard') return { days: '', people: ((saved.guests ?? []) as any[]).map(g => `${g.name} (${listed(g.days)})`).join(', ') };
+    const days = listed(it.event_days);
     const people = ((saved?.guests ?? []) as any[]).map(g => g.name).join(', ');
     return { days, people };
   };
+  // 561: which paid-entry ticket a saved line is. A VIP upgrade is never made free; a Standard ticket is, for everyone on its line.
+  const entryKindOf = (it: any): EntryTicketKind | null => ((detailEvent?.lines ?? []) as any[]).find(x => x.invoice_item_id === it.id)?.kind ?? null;
   const txt = (v: any): string => (typeof v === 'string' ? v.trim() : '');
   const srvName = (id: any): string => (id ? txt(detailNames?.names?.[id]) : '');
   /** The line's own name: sale-time snapshot, then the server, then the page's
@@ -4245,13 +4263,18 @@ const InvoicesPage: React.FC = () => {
                               // A ticket covering every day of its event takes them all.
                               const all = o ? o.days.map(d => d.day) : [];
                               // The same option again keeps the saved price and days.
-                              return withCatalogueItem(l, { event_ticket_option_id: v }, { unit_price: undefined,
+                              const next = withCatalogueItem(l, { event_ticket_option_id: v }, { unit_price: undefined,
                                 event_days: o && o.days_count === all.length ? all : [] });
+                              // 561: an upgrade's people are chosen, not typed; and it takes no discount. A Standard ticket takes FOC only, for everyone on it.
+                              const people = peopleForTicket(next.attendees ?? [], ticketKind(l), o?.kind, firstTicketPerson);
+                              const named = people === next.attendees ? next : { ...next, attendees: people, quantity: Math.max(1, people.length) };
+                              return onePrice(named) ? wholeFoc(keepAllowedDiscount(named)) : named;
                             }))}
                             options={[...ticketOptions, ...keptTicketOptions.filter(k => !ticketOptions.some(o => o.option_id === k.option_id))].map(o => ({
                               value: o.option_id,
-                              label: `🎟 ${o.event_name} — ${o.option_name}${o.unit_price ? ` — ${money(o.unit_price)}${o.early_bird ? ' (early bird)' : ''}` : ' (saved)'}`,
-                              sublabel: `${o.days.map(d => shortDay(d.day)).join(', ')} · covers ${o.days_count} day${o.days_count === 1 ? '' : 's'}`,
+                              label: `🎟 ${o.event_name} — ${o.option_name}${o.kind === 'vip' ? ' (VIP)' : ''}${o.unit_price ? ` — ${money(o.unit_price)}${o.early_bird ? ' (early bird)' : ''}` : ' (saved)'}`,
+                              sublabel: `${o.days.map(d => shortDay(d.day)).join(', ')} · ${o.kind === 'standard' ? 'any or all of the days, once per person'
+                                : o.kind === 'upgrade' ? 'for someone with a paid Standard ticket' : `covers ${o.days_count} day${o.days_count === 1 ? '' : 's'}`}`,
                               search: `${o.event_name} ${o.option_name}`, searchPrices: [o.unit_price] }))} />
                         ) : line.kind === 'product' ? (
                           <SearchSelect style={{ flex: 1 }} placeholder={isServiceLine(line) ? 'Search service name or SKU…' : 'Search product name or SKU…'}
@@ -4358,7 +4381,7 @@ const InvoicesPage: React.FC = () => {
                         <span style={{ width: 78, textAlign: 'right', fontSize: 13, fontWeight: 600 }}>{price ? money(fromCents(linePreview[i]?.gross ?? 0)) : '—'}</span>
                         <button className="btn btn-secondary btn-sm btn-icon" onClick={() => setCLines(ls => ls.filter((_, j) => j !== i))} disabled={cLines.length === 1}><X size={13} /></button>
                       </div>
-                      {editingInvoiceId && isOwnerOrManager(profile?.role) && <label className="invoice-finance-amount">Unit price
+                      {editingInvoiceId && isOwnerOrManager(profile?.role) && !onePrice(line) && <label className="invoice-finance-amount">Unit price
                         <input aria-label={`Line ${i + 1} unit price`} type="number" min="0" step="0.01" value={line.unit_price ?? ''}
                           onChange={e => setCLines(ls => ls.map((l, j) => j === i ? { ...l, unit_price: Number(e.target.value) } : l))} />
                       </label>}
@@ -4406,7 +4429,8 @@ const InvoicesPage: React.FC = () => {
                                   {!((line.foc_quantity ?? 0) > 0) && <option value="0">How many?</option>}
                                   {/* Free quantity is kept while the quantity is retyped; more than the quantity is refused on save. */}
                                   {(line.foc_quantity ?? 0) > Math.floor(line.quantity || 0) && <option value={String(line.foc_quantity)}>{line.foc_quantity} free — more than the quantity</option>}
-                                  {Array.from({ length: Math.min(Math.max(0, Math.floor(line.quantity || 0)), 100) }, (_, k) => k + 1).map(q => (
+                                  {Array.from({ length: Math.min(Math.max(0, Math.floor(line.quantity || 0)), 100) }, (_, k) => k + 1)
+                                    .filter(q => q === line.quantity || !onePrice(line)).map(q => (
                                     <option key={q} value={q}>{q === line.quantity ? `All ${q} free` : `${q} free`}</option>
                                   ))}
                                 </select>
@@ -4530,16 +4554,26 @@ const InvoicesPage: React.FC = () => {
                         const days = line.event_days ?? [];
                         const setLine = (fn: (l: LineDraft) => Partial<LineDraft>) =>
                           setCLines(ls => ls.map((l, j) => j === i ? { ...l, ...fn(l) } : l));
-                        const setPeople = (next: TicketPerson[]) => setLine(() => ({ attendees: next, quantity: next.length,
-                          foc_quantity: Math.min(line.foc_quantity ?? 0, next.length) }));
+                        // 561: FOC on a Standard ticket stays for everyone on its line.
+                        const setPeople = (next: TicketPerson[]) => setLine(() => ({ attendees: next, quantity: Math.max(1, next.length),
+                          foc_quantity: o.kind === 'standard' && (line.foc_quantity ?? 0) > 0 ? Math.max(1, next.length) : Math.min(line.foc_quantity ?? 0, next.length) }));
                         const chooseDays = o.days_count < o.days.length;
                         // Adding people beyond a day's capacity only warns. A saved person
                         // already counts on the days their line already covered.
                         const savedDays = originalDrafts.find(x => x.invoice_item_id && x.invoice_item_id === line.invoice_item_id)?.event_days ?? [];
                         const addingOn = (day: string) => people.filter(a => !a.guest_id || !savedDays.includes(day)).length;
-                        const full = o.days.filter(d => days.includes(d.day) && d.capacity != null && d.registered + addingOn(d.day) > d.capacity);
+                        // 561: on a Standard ticket each person has days of their own; an upgraded person is counted already.
+                        const standard = o.kind === 'standard';
+                        const savedPeople = savedDraftOf(line)?.attendees ?? [];
+                        const standardOn = (day: string) => people.filter(a => (a.days ?? []).includes(day)
+                          && !savedPeople.find(x => x.guest_id && x.guest_id === a.guest_id)?.days?.includes(day)).length;
+                        const comingOn = standard ? standardOn : addingOn;
+                        const full = o.kind === 'upgrade' ? [] : o.days.filter(d => days.includes(d.day) && d.capacity != null
+                          && (!standard || standardOn(d.day) > 0) && d.registered + comingOn(d.day) > d.capacity);
                         // 560: the people the whole invoice adds to this event. One taken off makes room for one put on.
-                        const atEvent = (ls: LineDraft[]) => ls.filter(x => x.kind === 'event_ticket' && ticketOption(x.event_ticket_option_id)?.event_id === o.event_id)
+                        // 561: a Standard ticket takes no VIP place.
+                        const atEvent = (ls: LineDraft[]) => ls.filter(x => x.kind === 'event_ticket' && ticketKind(x) !== 'standard'
+                          && ticketOption(x.event_ticket_option_id)?.event_id === o.event_id)
                           .reduce((n, x) => n + (x.attendees ?? []).length, 0);
                         return (
                           <div className="invoice-choice-group" style={{ marginLeft: 28, marginTop: 6, marginBottom: 6 }}>
@@ -4562,16 +4596,21 @@ const InvoicesPage: React.FC = () => {
                                 </div>
                               </div>
                             ) : (
-                              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
-                                Covers {o.days.map(d => shortDay(d.day)).join(' and ')}.
-                              </div>
+                              <EntryTicketNote kind={o.kind} days={o.days.map(d => shortDay(d.day)).join(' and ')} count={o.days.length}
+                                canUpgrade={ticketOptions.some(x => x.event_id === o.event_id && x.kind === 'upgrade')} />
                             )}
                             {full.length > 0 && (
                               <div className="alert alert-warning" style={{ fontSize: 12, padding: '6px 9px', marginBottom: 6 }}>
-                                Over capacity: {full.map(d => `${shortDay(d.day)} (${d.registered + addingOn(d.day)} of ${d.capacity})`).join(', ')}. You can still sell the ticket.
+                                Over capacity: {full.map(d => `${shortDay(d.day)} (${d.registered + comingOn(d.day)} of ${d.capacity})`).join(', ')}. You can still sell the ticket.
                               </div>
                             )}
+                            {!standard && (
                             <TicketVipPlaces key={o.event_id} eventId={o.event_id} adding={atEvent(cLines) - atEvent(originalDrafts)} readAgain={cErr} />
+                            )}
+                            {o.kind === 'upgrade' ? (
+                              <UpgradeGuests key={`${o.event_id}-${cCustomer}`} eventId={o.event_id} customerId={cCustomer || null} people={people} onChange={setPeople}
+                                elsewhere={cLines.flatMap((x, m) => m === i ? [] : (x.attendees ?? []).flatMap(a => a.upgrade_of ? [a.upgrade_of] : []))} readAgain={cErr} />
+                            ) : (<>
                             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
                               {people.length} {people.length === 1 ? 'person' : 'people'} — name every person
                               {o.early_bird && o.early_bird_until && line.unit_price === undefined && (
@@ -4581,21 +4620,27 @@ const InvoicesPage: React.FC = () => {
                               )}
                             </div>
                             {people.map((a, k) => (
-                              <div key={a.guest_id ?? `new-${k}`} style={{ display: 'flex', gap: 6, marginBottom: 4, alignItems: 'center' }}>
+                              <React.Fragment key={a.guest_id ?? `new-${k}`}>
+                              <div style={{ display: 'flex', gap: 6, marginBottom: 4, alignItems: 'center' }}>
                                 <span style={{ width: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>{k + 1}.</span>
-                                <input type="text" placeholder="Name" value={a.name} style={{ flex: 2, minWidth: 0 }}
+                                <input type="text" placeholder="Name" value={a.name} style={{ flex: 2, minWidth: 0 }} disabled={!!a.upgraded_by}
                                   aria-label={`Ticket person ${k + 1} name`}
                                   onChange={e => setPeople(people.map((x, m) => m === k ? { ...x, name: e.target.value } : x))} />
-                                <input type="text" placeholder="Phone (optional)" value={a.phone ?? ''} style={{ flex: 1, minWidth: 0 }}
+                                <input type="text" placeholder={standard ? 'Phone' : 'Phone (optional)'} value={a.phone ?? ''} style={{ flex: 1, minWidth: 0 }} disabled={!!a.upgraded_by}
                                   aria-label={`Ticket person ${k + 1} phone`}
                                   onChange={e => setPeople(people.map((x, m) => m === k ? { ...x, phone: e.target.value } : x))} />
                                 <button className="btn btn-secondary btn-sm btn-icon" title="Remove this person"
-                                  disabled={people.length === 1}
+                                  disabled={people.length === 1 || !!a.upgraded_by}
                                   onClick={() => setPeople(people.filter((_, m) => m !== k))}><X size={13} /></button>
                               </div>
+                              {standard && <PersonDays person={a} label={`Ticket person ${k + 1}`} days={o.days.map(d => d.day)} dayName={shortDay}
+                                onChange={ds => setPeople(people.map((x, m) => m === k ? { ...x, days: ds } : x))} />}
+                              </React.Fragment>
                             ))}
+                            {/* 561: the next person on a Standard ticket starts with the days of the one before. */}
                             <button className="btn btn-secondary btn-sm" style={{ marginTop: 2 }}
-                              onClick={() => setPeople([...people, { name: '' }])}>+ Add person</button>
+                              onClick={() => setPeople([...people, { name: '', ...(standard && people[people.length - 1]?.days ? { days: people[people.length - 1].days } : {}) }])}>+ Add person</button>
+                            </>)}
                           </div>
                         );
                       })()}
@@ -5254,7 +5299,7 @@ const InvoicesPage: React.FC = () => {
                             {/* CREATE-19 (a): not for Inventory Managers, whom the database refuses. */}
                             {/* 457: nor on a once-settled (locked) invoice, which the database refuses
                                 ("Invoice is locked"): its FOC changes through Correct Invoice. */}
-                            {Number(it.foc_quantity ?? 0) === 0 && !lineHasDiscount(it) && it.line_kind !== 'late_fee' && detail.status !== 'paid' && detail.status !== 'completed_foc'
+                            {Number(it.foc_quantity ?? 0) === 0 && !lineHasDiscount(it) && entryKindOf(it) !== 'upgrade' && it.line_kind !== 'late_fee' && detail.status !== 'paid' && detail.status !== 'completed_foc'
                               && detail.status !== 'cancelled' && detail.status !== 'refunded' && Number(detail.paid_amount) === 0 && !detail.locked_at && canGiveFoc(profile?.role) && (
                               // 507: a credit package, premium bundle, voucher or therapy line is
                               // made FOC by an Owner or Manager only; Staff are told so instead.
@@ -5626,10 +5671,16 @@ const InvoicesPage: React.FC = () => {
             <div>
               <label>Free quantity (of {focLine.quantity})</label>
               <select value={String(focQty)} onChange={e => setFocQty(+e.target.value)}>
-                {Array.from({ length: Math.min(Math.max(0, Math.floor(focLine.quantity || 0)), 100) }, (_, k) => k + 1).map(q => (
+                {Array.from({ length: Math.min(Math.max(0, Math.floor(focLine.quantity || 0)), 100) }, (_, k) => k + 1)
+                  .filter(q => q === focLine.quantity || entryKindOf(focLine) !== 'standard').map(q => (
                   <option key={q} value={q}>{q === focLine.quantity ? `All ${q} (full FOC)` : `${q} free`}</option>
                 ))}
               </select>
+              {entryKindOf(focLine) === 'standard' && focLine.quantity > 1 && (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }} data-foc-whole-line>
+                  A Standard ticket is free for everyone on its line. Someone who pays goes on a line of their own first, with Edit Invoice.
+                </div>
+              )}
             </div>
             <div>
               <label>Reason <span style={{ color: 'var(--danger)' }}>*</span></label>

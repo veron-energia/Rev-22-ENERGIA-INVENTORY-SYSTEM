@@ -172,8 +172,9 @@ select pg_temp.check((select string_agg(replace(a.action, 'event_staff_note_', '
   || (select string_agg(a.action || ' v' || (a.new_data->>'version'), ', ') from au a where a.record_id = pg_temp.fx('g1') and a.new_data->>'day' = pg_temp.d(0)::text));
 
 -- ═════ N8 nothing else reaches the notes ═════
-select pg_temp.check((select string_agg(p.proname, ',' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosrc ~ 'event_guest_staff_notes') = 'event_staff_note_save,event_staff_notes_list',
-  'N8 only the two staff functions name the table');
+select pg_temp.check((select string_agg(p.proname, ',' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prosrc ~ 'event_guest_staff_notes') in ('event_staff_note_save,event_staff_notes_list',
+    'event_staff_note_save,event_staff_notes_list,trg_event_upgrade_follow'),
+  'N8 only the two staff functions name the table, and 561''s, which takes a person''s notes along when they become VIP');
 select pg_temp.check(position('Second device' in pg_temp.call('staff', format('select public.event_guest_list(%L)', pg_temp.fx('ev')))::text) = 0, 'N8 the guest list (Guests tab, exports) is as before, without them');
 select pg_temp.check(not exists (select 1 from pg_policies where tablename = 'event_guest_staff_notes')
     and not exists (select 1 from pg_publication_tables where tablename = 'event_guest_staff_notes')

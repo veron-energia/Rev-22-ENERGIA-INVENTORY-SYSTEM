@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Modal } from '../ui';
+import { useEventEntry } from './PaidEntry';
 import {
-  EventRow, StoreOption, earlyBirdPrice, fmtDate, fmtWeekday, money,
+  EventEntry, EventRow, StoreOption, earlyBirdPrice, fmtDate, fmtWeekday, money,
 } from './model';
 
 /*
@@ -19,6 +20,9 @@ import {
  * not work at cannot be taken off (the server keeps it). While the event's
  * website channel sells, taking a ticket off sale here warns that the website
  * still sells it.
+ *
+ * 561: an event with paid entry keeps its Standard ticket and its VIP upgrade,
+ * and the upgrade costs the VIP price less the Standard price.
  */
 
 interface DayForm {
@@ -126,6 +130,16 @@ function validate(f: EditorForm): string[] {
   return errs;
 }
 
+/** 561: what is wrong with the prices of an event's Standard, VIP and upgrade tickets together, or null. */
+export function entryPriceProblem(options: Pick<OptionForm, 'id' | 'name' | 'price'>[], entry: EventEntry | null): string | null {
+  const of = (id: string | null) => options.find(o => o.id !== null && o.id === id);
+  const s = of(entry?.standard_option_id ?? null), u = of(entry?.upgrade_option_id ?? null), v = of(entry?.vip_option_id ?? null);
+  if (!s || !u || !v || [s, u, v].some(o => o.price.trim() === '' || !Number.isFinite(Number(o.price)))) return null;
+  const due = Number(v.price) - Number(s.price);
+  return Math.round(Number(u.price) * 100) === Math.round(due * 100) ? null
+    : `"${u.name.trim()}" must cost the VIP price less the "${s.name.trim()}" price: ${money(Number(v.price))} - ${money(Number(s.price))} = ${money(due)}.`;
+}
+
 function buildEventPayload(f: EditorForm, id: string | null) {
   const days = [...f.days].sort((a, b) => a.day.localeCompare(b.day));
   return {
@@ -174,6 +188,12 @@ export const EventEditor: React.FC<{
   const [errors, setErrors] = useState<string[]>([]);
   const [serverErr, setServerErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const { entry, load: loadEntry } = useEventEntry(event?.id ?? '');
+  const hasEvent = !!event;
+  useEffect(() => { if (hasEvent) void loadEntry(); }, [hasEvent, loadEntry]);
+  /** Which of the event's paid-entry tickets an option is, if it is one. */
+  const entryTicket = (o: OptionForm): 'standard' | 'upgrade' | 'vip' | null => !entry || !o.id ? null
+    : o.id === entry.standard_option_id ? 'standard' : o.id === entry.upgrade_option_id ? 'upgrade' : o.id === entry.vip_option_id ? 'vip' : null;
 
   const set = <K extends keyof EditorForm>(k: K, v: EditorForm[K]) => setForm(f => ({ ...f, [k]: v }));
   const setDay = (key: string, patch: Partial<DayForm>) =>
@@ -227,6 +247,8 @@ export const EventEditor: React.FC<{
   const save = async () => {
     setServerErr(null);
     const errs = validate(form);
+    const prices = entryPriceProblem(form.options, entry);
+    if (prices) errs.push(prices);
     setErrors(errs);
     if (errs.length) return;
     setSaving(true);
@@ -342,7 +364,10 @@ export const EventEditor: React.FC<{
             <div className="events-option-row events-option-head">
               <span>Name</span><span>Days covered</span><span>Price (S$)</span><span>On sale</span><span>Order</span><span></span>
             </div>
-            {form.options.map(o => (
+            {form.options.map(o => {
+              const ticket = entryTicket(o);
+              const kept = ticket === 'standard' || ticket === 'upgrade';
+              return (
               <div key={o.key}>
                 {/* On a phone the column heads are hidden, so each box carries its own small label (EVENTS-10). */}
                 <div className="events-option-row">
@@ -353,8 +378,8 @@ export const EventEditor: React.FC<{
                   </label>
                   <label className="events-option-cell">
                     <span className="events-mobile-label">Days covered</span>
-                    <select aria-label="Days covered" value={o.days_count} disabled={o.sold}
-                      title={o.sold ? 'Sold already, so the days it covers cannot change. Add a new option instead.' : undefined}
+                    <select aria-label="Days covered" value={o.days_count} disabled={o.sold || kept}
+                      title={kept ? 'It covers any of the event\'s days.' : o.sold ? 'Sold already, so the days it covers cannot change. Add a new option instead.' : undefined}
                       onChange={e => setOption(o.key, { days_count: e.target.value })}>
                       {Array.from({ length: Math.max(nDays, Number(o.days_count) || 1) }, (_, i) => i + 1).map(n => (
                         <option key={n} value={String(n)}>{n} day{n === 1 ? '' : 's'}</option>
@@ -377,13 +402,20 @@ export const EventEditor: React.FC<{
                       onChange={e => setOption(o.key, { sort_order: e.target.value })} />
                   </label>
                   <button type="button" className="btn btn-secondary btn-sm btn-icon" aria-label="Remove option"
-                    disabled={o.on_any_invoice}
-                    title={o.on_any_invoice ? 'Tickets of this option are on invoices, so it cannot be removed. Untick "On sale" instead.' : 'Remove this option'}
+                    disabled={o.on_any_invoice || kept}
+                    title={kept ? 'This ticket belongs to the event\'s paid entry, so it cannot be removed. Untick "On sale" instead.' : o.on_any_invoice ? 'Tickets of this option are on invoices, so it cannot be removed. Untick "On sale" instead.' : 'Remove this option'}
                     onClick={() => setForm(f => ({ ...f, options: f.options.filter(x => x.key !== o.key) }))}>
                     <Trash2 size={13} />
                   </button>
                 </div>
-                {o.sold ? (
+                {ticket && (
+                  <div className="events-sub" data-entry-ticket={ticket}>
+                    {ticket === 'standard' ? 'Standard: sold once per person, for any or all of the days. Untick "On sale" to stop selling it.'
+                      : ticket === 'upgrade' ? 'VIP upgrade: for someone with a paid Standard ticket. It costs the VIP price less the Standard price; change the three together.'
+                      : 'VIP: the full ticket, also sold on the website.'}
+                  </div>
+                )}
+                {kept ? null : o.sold ? (
                   <div className="events-sub">Sold already: it cannot be removed and its days stay. Untick "On sale" to stop selling it.</div>
                 ) : o.on_any_invoice ? (
                   <div className="events-sub">On a deleted invoice: it cannot be removed, but its days can change. Untick "On sale" to stop selling it.</div>
@@ -392,7 +424,8 @@ export const EventEditor: React.FC<{
                   <div className="events-web-sells" role="note"><AlertTriangle size={13} /> {WEBSITE_FOLLOWS_ON_SALE}</div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
           <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 8 }} onClick={addOption}>
             <Plus size={13} /> Add a ticket option

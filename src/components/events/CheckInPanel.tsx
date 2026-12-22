@@ -3,8 +3,8 @@ import { AlertTriangle, Check, Crown, Gift, Search, Undo2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Modal, ReasonModal } from '../ui';
 import {
-  EventPlanning, EventRow, EventWebExtras, Guest, GuestGift, PLAN_BADGE_CLASS, VIP_PERKS, doorBadges, extraOf, fmtTime,
-  fmtWeekday, guestDay, isVipGuest, loadText, loadTone, normalizeCheckInResult, paymentLabel, paymentTone, planningOf, DayLoad,
+  EventEntry, EventPlanning, EventRow, EventWebExtras, Guest, GuestGift, PLAN_BADGE_CLASS, VIP_PERKS, doorBadges, extraOf, fmtDayList, fmtTime,
+  fmtWeekday, guestDay, guestPayment, isStandardGuest, isVipGuest, loadText, loadTone, normalizeCheckInResult, planningOf, DayLoad,
 } from './model';
 import { StaffNoteField, StaffNotesAlert, useStaffNotes } from './StaffNotes';
 
@@ -54,7 +54,12 @@ export const CheckInPanel: React.FC<{
   onExtrasChanged?: () => void;
   /** 436 round 7: the guests' planning answers, or null. */
   planning?: EventPlanning | null;
-}> = ({ event, guests, loads, today, currentUserId = null, currentUserName, onGuestChange, extras = null, onExtrasChanged, planning = null }) => {
+  /** 561: the event's paid entry, or null where entry is free as before. */
+  entry?: EventEntry | null;
+  /** 561: a Standard guest's days were changed here: read the guest list again. */
+  onDaysChanged?: () => Promise<void> | void;
+}> = ({ event, guests, loads, today, currentUserId = null, currentUserName, onGuestChange, extras = null, onExtrasChanged, planning = null,
+  entry = null, onDaysChanged }) => {
   const isEventDay = (d: string) => event.days.some(x => x.day === d);
   const [day, setDay] = useState<string>(() => (isEventDay(today) ? today : (event.days[0]?.day ?? '')));
   // Whether someone chose the day by hand; until then it follows today.
@@ -103,16 +108,20 @@ export const CheckInPanel: React.FC<{
 
   const q = search.trim().toLowerCase();
   const qDigits = /^[\d\s+()-]+$/.test(q) ? q.replace(/\D/g, '') : '';
+  const found = (g: Guest) => g.name.toLowerCase().includes(q)
+    || (g.phone ?? '').toLowerCase().includes(q)
+    || (qDigits.length >= 3 && (g.phone ?? '').replace(/\D/g, '').includes(qDigits))
+    || (g.invoice_no ?? '').toLowerCase().includes(q);
   const shown = onDay.filter(g => {
     const done = !!guestDay(g, day)?.attended_at;
     if (show === 'waiting' && done) return false;
     if (show === 'in' && !done) return false;
-    if (!q) return true;
-    return g.name.toLowerCase().includes(q)
-      || (g.phone ?? '').toLowerCase().includes(q)
-      || (qDigits.length >= 3 && (g.phone ?? '').replace(/\D/g, '').includes(qDigits))
-      || (g.invoice_no ?? '').toLowerCase().includes(q);
+    return !q || found(g);
   });
+  // 561: a Standard ticket covers any of the days, so someone found by name who did not choose this one can be put on it.
+  const otherDays = q && event.can_run
+    ? guests.filter(g => g.status === 'registered' && isStandardGuest(entry, g) && !guestDay(g, day) && found(g))
+      .sort((a, b) => a.name.localeCompare(b.name)) : [];
 
   const load = loads.find(l => l.day === day);
   const checkedIn = onDay.filter(g => !!guestDay(g, day)?.attended_at).length;
@@ -197,6 +206,18 @@ export const CheckInPanel: React.FC<{
     return null;
   };
 
+  // 561: this day added to a Standard guest's days, with nothing more to pay. The rest of their record goes back as it is.
+  const addDay = async (g: Guest) => {
+    const k = keyOf(g);
+    setBusy(b => ({ ...b, [k]: true })); setErrors(without(k));
+    const { error } = await supabase.rpc('event_save_guest', { p_guest: {
+      id: g.guest_id, event_id: event.id, name: g.name, phone: g.phone, customer_id: g.customer_id, notes: g.notes,
+      days: [...g.days.map(x => x.day), day].sort(),
+    } });
+    if (error) setErrors(e => ({ ...e, [k]: error.message })); else await onDaysChanged?.();
+    setBusy(b => ({ ...b, [k]: false }));
+  };
+
   // A check-in on a day that is not today is asked once per day.
   const checkIn = (g: Guest) => {
     if (day !== today && otherDayOk !== `${today}|${day}`) { setOtherDay(g); return; }
@@ -257,8 +278,8 @@ export const CheckInPanel: React.FC<{
 
       {shown.length === 0 ? (
         <div className="card empty-state">
-          <p style={{ fontWeight: 600 }}>{onDay.length === 0 ? 'Nobody is registered for this day' : 'Nobody matches'}</p>
-          {onDay.length > 0 && <p style={{ fontSize: 13 }}>Check the spelling, or search by phone.</p>}
+          <p style={{ fontWeight: 600 }}>{onDay.length === 0 ? 'Nobody is registered for this day' : otherDays.length ? `Not on the list for ${fmtWeekday(day)}` : 'Nobody matches'}</p>
+          {onDay.length > 0 && otherDays.length === 0 && <p style={{ fontSize: 13 }}>Check the spelling, or search by phone.</p>}
         </div>
       ) : (
         <div className="events-checkin-list">
@@ -291,7 +312,7 @@ export const CheckInPanel: React.FC<{
                     {g.phone ?? 'No phone'}
                     {' · '}
                     {g.source === 'ticket'
-                      ? <>{g.ticket_option_name ?? 'Ticket'}{g.invoice_no ? ` · ${g.invoice_no}` : ''} · <span className={`events-pay-${paymentTone(g.invoice_status)}`}>{paymentLabel(g.invoice_status)}</span></>
+                      ? <>{g.ticket_option_name ?? 'Ticket'}{g.invoice_no ? ` · ${g.invoice_no}` : ''} · <span className={`events-pay-${guestPayment(entry, g).tone}`}>{guestPayment(entry, g).label}</span></>
                       : 'Free'}
                   </div>
                   {g.notes && <div className="events-sub" style={{ color: 'var(--text-secondary)' }}>Note: {g.notes}</div>}
@@ -350,6 +371,29 @@ export const CheckInPanel: React.FC<{
               </div>
             );
           })}
+        </div>
+      )}
+
+      {otherDays.length > 0 && (
+        <div className="events-checkin-list events-checkin-other-days" data-other-days>
+          <div className="events-sub">Standard guests with other days. Adding {fmtWeekday(day)} costs nothing.</div>
+          {otherDays.slice(0, 10).map(g => (
+            <div key={g.guest_id} className="events-checkin-row" data-guest={g.guest_id}>
+              <div style={{ minWidth: 0 }}>
+                <div className="events-checkin-name">{g.name}</div>
+                <div className="events-sub">
+                  {g.phone ?? 'No phone'} · {g.ticket_option_name ?? 'Standard'}{g.invoice_no ? ` · ${g.invoice_no}` : ''} · <span className={`events-pay-${guestPayment(entry, g).tone}`}>{guestPayment(entry, g).label}</span>
+                </div>
+                <div className="events-sub">Coming {fmtDayList(g.days.map(x => x.day))}</div>
+              </div>
+              <div className="events-checkin-actions">
+                <button className="btn btn-secondary events-big-btn" disabled={!!busy[keyOf(g)]} onClick={() => void addDay(g)}>
+                  {busy[keyOf(g)] ? 'Adding…' : `Add ${fmtWeekday(day)}`}
+                </button>
+              </div>
+              {errors[keyOf(g)] && <div className="events-inline-error" role="alert">{errors[keyOf(g)]}</div>}
+            </div>
+          ))}
         </div>
       )}
 

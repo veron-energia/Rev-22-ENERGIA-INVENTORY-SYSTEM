@@ -13,7 +13,8 @@
 // the website channel accepting Stripe test orders; ?planning=fail makes the
 // guests' answers fail to load (round 7's warning), ?planning=none answers as a
 // database without round 7. ?vip= picks the main event's VIP limit (560): full,
-// over (a payment too many), none (no limit set), or old for a database without it.
+// over (a payment too many), none (no limit set), or old for a database without it. ?entry=old answers as a database
+// without paid entry (561), which the Preview January Class otherwise has.
 import { PREVIEW_USERS, previewRole } from './auth-stub';
 
 type Day = { day: string; capacity: number | null };
@@ -167,6 +168,57 @@ const guests: G[] = [
   guest({ event_id: 'ev-tea', name: 'Guest Sixteen', days: [gday(PAST, '09:45', 'MA 2')] }),
   guest({ event_id: 'ev-tea', name: 'Guest Seventeen', notes: 'Brings a friend', days: [gday(PAST)] }),
 ];
+
+// ── an event with paid entry (561) ─────────────────────────────────────────
+// Standard tickets (one unpaid, one free by FOC), three VIPs, one by an upgrade and one who came in free first, and the website's free sign-ups to look at.
+const D3 = addDays(TODAY, 2);
+const CLASS = 'ev-class', STD = 'op-class-std', UPGRADE = 'op-class-up', VIP = 'op-class-vip';
+const classDays = [D1, D2, D3];
+events.push({
+  id: CLASS, name: 'Preview January Class', description: 'Three days of classes at the store.', daily_start: '10:00', daily_end: '19:00',
+  early_bird_until: null, early_bird_percent: null, is_active: true, notes: null, created_at: at(addDays(TODAY, -20), '09:00'), deleted: false,
+  days: classDays.map(day => ({ day, capacity: null })), store_ids: ['st-north'],
+  options: [
+    { id: VIP, name: '3 Days', days_count: 3, price: 94, is_active: true, sort_order: 1 },
+    { id: STD, name: 'Standard', days_count: 3, price: 10, is_active: true, sort_order: 2 },
+    { id: UPGRADE, name: 'VIP upgrade', days_count: 3, price: 84, is_active: true, sort_order: 3 },
+  ],
+});
+const classInvoice = (n: number, customer_id: string | null, status: string, option_id: string, total: number): Inv => ({
+  id: `inv-class-${n}`, invoice_no: `INV-2026-92${String(n).padStart(2, '0')}`, business_date: addDays(TODAY, -1), store_id: 'st-north', customer_id, status,
+  total_amount: total, paid_amount: status === 'paid' ? total : 0, lines: [{ option_id, days: classDays, quantity: 1, line_total: total }] });
+invoices.push(classInvoice(1, 'c-01', 'paid', STD, 10), classInvoice(2, 'c-02', 'unpaid', STD, 10), classInvoice(3, 'c-03', 'paid', STD, 10),
+  classInvoice(4, 'c-03', 'paid', UPGRADE, 84), classInvoice(5, 'c-04', 'paid', VIP, 94),
+  classInvoice(6, null, 'completed_foc', STD, 0), classInvoice(7, null, 'completed_foc', STD, 0), classInvoice(8, null, 'paid', VIP, 94));
+const classGuest = (id: string, name: string, n: number | null, option: string | null, days: string[], more: Partial<G> = {}) => guest({
+  id, event_id: CLASS, name, phone: `+65 9123 02${String(n ?? 50 + guests.length % 40).padStart(2, '0')}`, source: n ? 'ticket' : 'free', registered_by: n ? 'u-staff' : null,
+  invoice_id: n ? `inv-class-${n}` : null, ticket_option_id: option, days: days.map(d => gday(d)), ...more });
+guests.push(
+  classGuest('g-class-1', 'Class Standard One', 1, STD, [D2], { customer_id: 'c-01' }),
+  classGuest('g-class-2', 'Class Standard Two', 2, STD, [D1, D2, D3], { customer_id: 'c-02' }),
+  classGuest('g-class-3', 'Class Upgraded', 3, STD, [D1], { customer_id: 'c-03', status: 'cancelled', cancelled_reason: 'Upgraded to VIP · INV-2026-9204' }),
+  classGuest('g-class-4', 'Class Upgraded', 4, VIP, classDays, { customer_id: 'c-03' }),
+  classGuest('g-class-5', 'Class Vip', 5, VIP, classDays, { customer_id: 'c-04' }),
+  classGuest('g-class-6', 'Class Website One', null, null, [D1]),
+  classGuest('g-class-7', 'Class Standard One', null, null, [D3]),
+  classGuest('g-class-8', 'Class Free', 6, STD, [D1, D3]),
+  classGuest('g-class-9', 'Class Free First', 7, STD, [D2], { status: 'cancelled', cancelled_reason: 'Upgraded to VIP · INV-2026-9208' }),
+  classGuest('g-class-10', 'Class Free First', 8, VIP, classDays));
+const entryMode = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('entry');
+const classEntry = () => {
+  const o = (id: string) => events.find(e => e.id === CLASS)!.options.find(x => x.id === id)!;
+  const on = (id: string) => guests.some(g => g.id === id && g.status === 'registered');
+  return {
+    paid_entry: true, standard_option_id: STD, upgrade_option_id: UPGRADE, vip_option_id: VIP,
+    standard_price: o(STD).price, upgrade_price: o(UPGRADE).price, vip_price: o(VIP).price, standard_on_sale: o(STD).is_active,
+    upgrades: [{ guest_id: 'g-class-4', standard_guest_id: 'g-class-3', standard_invoice_no: 'INV-2026-9203', standard_paid: true, standard_foc: false },
+      { guest_id: 'g-class-10', standard_guest_id: 'g-class-9', standard_invoice_no: 'INV-2026-9207', standard_paid: false, standard_foc: true }],
+    foc: ['g-class-8'],
+    web_free: [{ guest_id: 'g-class-6', signed_up_at: at(addDays(TODAY, -1), '20:15'), ticket_guest_id: null },
+      { guest_id: 'g-class-7', signed_up_at: at(TODAY, '08:05'), ticket_guest_id: 'g-class-1' }].filter(x => on(x.guest_id)),
+    web_again: [{ guest_id: 'g-class-5', at: at(TODAY, '08:30'), days: [D1, D2] }],
+  };
+};
 
 // ── website orders (372) ───────────────────────────────────────────────────
 type WebPerson = { name: string; email: string | null; whatsapp: string | null };
@@ -376,9 +428,9 @@ const vipMode = new URLSearchParams(typeof location === 'undefined' ? '' : locat
 const vipLimits: Record<string, number | null> = {};
 const vipPlaces = (eventId: string) => {
   const main = eventId === 'ev-open-days';
-  const on_list = guests.filter(g => g.event_id === eventId && g.source === 'ticket' && g.status === 'registered').length;
+  const on_list = guests.filter(g => g.event_id === eventId && g.source === 'ticket' && g.status === 'registered' && g.ticket_option_id !== STD).length;
   const payments = main ? 1 : 0, checkouts = payments, people = on_list + payments + checkouts;
-  if (!(eventId in vipLimits)) vipLimits[eventId] = !main || vipMode === 'none' ? null : people + (vipMode === 'full' ? 0 : vipMode === 'over' ? -1 : 3);
+  if (!(eventId in vipLimits)) vipLimits[eventId] = eventId === CLASS ? 10 : !main || vipMode === 'none' ? null : people + (vipMode === 'full' ? 0 : vipMode === 'over' ? -1 : 3);
   const limit = vipLimits[eventId];
   return { limit, people, on_list, payments, checkouts, left: limit === null ? null : Math.max(0, limit - people),
     can_edit: role === 'owner' || role === 'manager' };
@@ -473,12 +525,15 @@ const rpcs: Record<string, (a: any) => unknown> = {
     const existing = p.id ? guests.find(g => g.id === p.id) ?? refuse('Guest not found') : null;
     const e = findEvent(existing?.event_id ?? p.event_id); mustRun(e);
     if (!String(p.name ?? '').trim()) refuse('Give the guest\'s name');
+    // 561: no free guest where entry is paid, and a Standard guest's days are chosen here.
+    if (!existing && e.id === CLASS) refuse('Guests of this event come in with a ticket. Sell the "Standard" ticket (S$10) on an invoice: New Invoice, then Event ticket. To let someone in free, make that line FOC.');
+    const ownDays = !existing || existing.source === 'free' || existing.ticket_option_id === STD;
     let days: string[] = [];
-    if (!existing || existing.source === 'free') {
+    if (ownDays) {
       days = [...new Set<string>(p.days ?? [])].sort();
       if (days.length === 0) refuse('Choose the day(s) the guest is coming');
       if (days.some(d => !e.days.some(x => x.day === d))) refuse('A chosen day is not a day of this event');
-    } else if ('days' in p && JSON.stringify([...p.days].sort()) !== JSON.stringify(existing.days.map(d => d.day).sort())) {
+    } else if (existing && 'days' in p && JSON.stringify([...p.days].sort()) !== JSON.stringify(existing.days.map(d => d.day).sort())) {
       refuse('A ticket guest\'s days come from their invoice. Correct the invoice to change them.');
     }
     const fields = {
@@ -493,7 +548,7 @@ const rpcs: Record<string, (a: any) => unknown> = {
     } else {
       g = existing;
       Object.assign(g, fields, { registered_by: p.registered_by || g.registered_by });
-      if (g.source === 'free') {
+      if (ownDays) {
         const lost = g.days.find(d => d.attended_at && !days.includes(d.day));
         if (lost) refuse(`${g.name} has already checked in on a day being removed. Keep that day.`);
         g.days = days.map(d => g.days.find(x => x.day === d) ?? gday(d));
@@ -748,7 +803,16 @@ const rpcs: Record<string, (a: any) => unknown> = {
   // 436: the event's own website, for Anniversary Open Days: its first ticket
   // guest is a VIP, one person waits to be matched, two VIP orders, the
   // Website tab's settings, keys and test rows. Gifts and keys change memory.
+  event_entry: ({ p_event_id }) => { mustRun(findEvent(p_event_id)); return p_event_id === CLASS ? classEntry() : { paid_entry: false }; },
   event_web_guest_extras: ({ p_event_id }) => {
+    if (p_event_id === CLASS) return {
+      settings: { store_id: 'st-north', store_name: 'North Store', vip_option_id: VIP, mode: 'live', code: 'PREVIEW-CLASS', venue: null,
+        site_url: 'https://seminar.example.com', gift_store_access: true },
+      guests: guests.filter(g => g.event_id === CLASS && (g.source === 'free' || g.ticket_option_id === VIP)).map(g => ({ guest_id: g.id, person_id: null,
+        website: g.source === 'free', is_test: false, registration_id: g.source === 'free' ? `REG-PREVIEW-${g.id}` : null, position: g.source === 'free' ? 1 : null,
+        group_size: g.source === 'free' ? 1 : null, parked: false, vip: g.source === 'free' ? null : 'paid', vip_guest: g.source !== 'free', vip_invoice_no: null,
+        vip_waiting: null, hold: null, closed: false, match: null, referral: null, upgrade_token: null, vip_link_ready: false, gift: previewGifts[g.id] ?? null })),
+      holds: [], gift_choices: [], can_close_holds: isManager, can_undo_gifts: isManager };
     if (p_event_id !== 'ev-open-days') return { settings: null, guests: [], holds: [], gift_choices: [], can_close_holds: isManager, can_undo_gifts: isManager };
     const vip = guests.find(g => g.event_id === p_event_id && g.source === 'ticket' && g.status === 'registered');
     return {
@@ -1013,7 +1077,7 @@ const planningMode = new URLSearchParams(typeof location === 'undefined' ? '' : 
 function rpc(name: string, args: any = {}) {
   return delay().then(() => {
     if (failing.has(name)) return { data: null, error: { message: `Preview: ${name} failed` } };
-    if (vipMode === 'old' && ['event_vip_places', 'event_vip_limit_save'].includes(name)) return { data: null, error: { message: 'Could not find the function', code: 'PGRST202' } };
+    if ((vipMode === 'old' && ['event_vip_places', 'event_vip_limit_save'].includes(name)) || (entryMode === 'old' && name === 'event_entry')) return { data: null, error: { message: 'Could not find the function', code: 'PGRST202' } };
     if (name.startsWith('event_planning_') && planningMode === 'none') return { data: null, error: { message: 'Could not find the function', code: 'PGRST202' } };
     if (name === 'event_planning_list' && planningMode === 'fail') return { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } };
     const fn = rpcs[name];

@@ -38,7 +38,11 @@ const COLUMNS: ExcelColumn<EventInvoice>[] = [
   { header: 'Ticket S$', value: r => r.ticket_total },
 ];
 
-export const SalesTab: React.FC<{ event: EventRow }> = ({ event }) => {
+export const SalesTab: React.FC<{
+  event: EventRow;
+  /** 561: the people upgraded to VIP: the upgrade's invoice, and their Standard ticket's. */
+  upgraded?: { invoice_no: string | null; standard_invoice_no: string | null }[];
+}> = ({ event, upgraded = [] }) => {
   const [rows, setRows] = useState<EventInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -61,6 +65,9 @@ export const SalesTab: React.FC<{ event: EventRow }> = ({ event }) => {
     people: t.people + r.ticket_people, tickets: t.tickets + r.ticket_total,
   }), { total: 0, paid: 0, people: 0, tickets: 0 }), [counted]);
   const leftOut = rows.length - counted.length;
+  // 561: someone upgraded to VIP is on two invoices, and is one person in the total.
+  const listed = new Set<string | null>(counted.map(r => r.invoice_no));
+  const twice = upgraded.filter(u => u.invoice_no && u.standard_invoice_no && listed.has(u.invoice_no) && listed.has(u.standard_invoice_no)).length;
 
   return (
     <div>
@@ -122,7 +129,7 @@ export const SalesTab: React.FC<{ event: EventRow }> = ({ event }) => {
                   <td className="events-num">{money(totals.total)}</td>
                   <td className="events-num">{money(totals.paid)}</td>
                   <td></td>
-                  <td className="events-num">{totals.people}</td>
+                  <td className="events-num" data-sales-people>{totals.people - twice}</td>
                   <td className="events-num">{money(totals.tickets)}</td>
                 </tr>
               </tbody>
@@ -135,6 +142,7 @@ export const SalesTab: React.FC<{ event: EventRow }> = ({ event }) => {
         Only invoices at stores you can see are listed. A ticket counts under the event it is for, even when sold on
         another event's day, and the rest of its invoice goes with it. An invoice with tickets for two events counts
         under the one running that day.
+        {twice > 0 && ` Anyone upgraded to VIP is on two invoices, and is counted once in the total (${twice} here).`}
       </div>
     </div>
   );

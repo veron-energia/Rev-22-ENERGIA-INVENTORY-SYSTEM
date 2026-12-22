@@ -15,6 +15,7 @@ import { WebOrdersTab } from './WebOrdersTab';
 import { WebsiteTab } from './WebsiteTab';
 import { PlanningTab } from './PlanningTab';
 import { VipPlacesLine, useVipPlaces } from './VipPlaces';
+import { PaidEntryLine, useEventEntry } from './PaidEntry';
 import { GuestSaved } from './GuestModal';
 import {
   EventPlanning, EventRow, EventWebExtras, Guest, PlanningState, STATUS_BADGE, StaffOption, dayLoads, eventStatus, fmtDate,
@@ -81,6 +82,8 @@ export const EventView: React.FC<{
   // 560: the event's VIP places and their limit, read with the guest list.
   const vip = useVipPlaces(event.id);
   const { load: loadVip } = vip;
+  // 561: an event with paid entry: its Standard, VIP and upgrade tickets, and the website's free sign-ups to look at.
+  const { entry, err: entryErr, load: loadEntry } = useEventEntry(event.id);
 
   // 436 round 7: the guests' planning answers (food, allergies, timing, talks,
   // access, how heard, question), merged by guest id as the extras are. A
@@ -136,10 +139,11 @@ export const EventView: React.FC<{
       setGuests((Array.isArray(data) ? data : []).map(normalizeGuest));
       void loadExtras();
       void loadVip();
+      void loadEntry();
       if (planningDue()) void loadPlanning();
       return;
     }
-  }, [event.id, loadExtras, loadVip, loadPlanning]);
+  }, [event.id, loadExtras, loadVip, loadEntry, loadPlanning]);
   useEffect(() => { void loadGuests(); }, [loadGuests]);
 
   // 415: the door list follows the other door devices while Check-in is open:
@@ -249,7 +253,7 @@ export const EventView: React.FC<{
             {event.options.map(o => (
               <span key={o.id} className={`events-chip events-chip-price${o.is_active ? '' : ' events-chip-off'}`}
                 title={o.is_active ? undefined : 'Off sale'}>
-                {o.name} {money(o.price)}
+                {o.name}{entry && o.id === entry.vip_option_id ? ' (VIP)' : ''} {money(o.price)}
                 {o.early_bird_price != null && event.early_bird_until
                   ? ` · early bird ${money(o.early_bird_price)} until ${fmtDayMonth(event.early_bird_until)}` : ''}
               </span>
@@ -269,7 +273,8 @@ export const EventView: React.FC<{
             })}
           </div>
         </div>
-        <VipPlacesLine event={event} vip={vip} mayEdit={isOwnerOrManager(profile?.role)} ended={status === 'ended'}
+        <PaidEntryLine event={event} entry={entry} />
+        <VipPlacesLine event={event} vip={vip} mayEdit={isOwnerOrManager(profile?.role)} ended={status === 'ended'} paidEntry={!!entry}
           onSaved={text => setNotice({ tone: 'info', text })} />
         {event.early_bird_until && event.early_bird_percent != null && (
           <div className="events-sub">
@@ -282,6 +287,10 @@ export const EventView: React.FC<{
 
       {err && <div className="alert alert-danger" role="alert"><span>⚠</span><div>{err}</div></div>}
       {extrasErr && <div className="alert alert-warning" role="alert" data-extras-error><span>⚠</span><div>{extrasErr}</div></div>}
+      {entryErr && (
+        <div className="alert alert-warning" role="alert" data-entry-error><span>⚠</span>
+          <div>Could not load the event's paid entry (Standard tickets, upgrades, website sign-ups){entry ? '; showing what was loaded before' : ''}. {entryErr}</div></div>
+      )}
       {planningErr && <div className="alert alert-warning" role="alert" data-planning-error><span>⚠</span><div>{planningErr}</div></div>}
       {notice && (
         <div className={`alert ${notice.tone === 'warning' ? 'alert-warning' : 'alert-info'}`} role="status">
@@ -316,17 +325,21 @@ export const EventView: React.FC<{
         <GuestsTab event={event} guests={guests ?? []} loading={loading} loads={loads} staff={staff}
           currentUserId={currentUserId} currentUserName={currentUserName}
           onSaved={r => { void onGuestSaved(r); }} onReload={async () => { await loadGuests(); onChanged(); }} extras={extras}
-          planning={planning} planningState={planningState} onPlanningSaved={() => { void loadPlanning(); }} />
+          planning={planning} planningState={planningState} onPlanningSaved={() => { void loadPlanning(); }} entry={entry} />
       )}
       {tab === 'checkin' && (
         guests === null
           ? <div className="card empty-state"><p>{loading ? 'Loading the guest list…' : 'The guest list could not be loaded.'}</p></div>
           : <CheckInPanel event={event} guests={guests} loads={loads} today={today}
               currentUserId={currentUserId} currentUserName={currentUserName} onGuestChange={onGuestChange}
-              extras={extras} onExtrasChanged={() => { void loadExtras(); }} planning={planning} />
+              extras={extras} onExtrasChanged={() => { void loadExtras(); }} planning={planning}
+              entry={entry} onDaysChanged={loadGuests} />
       )}
       {tab === 'planning' && showsPlanning && <PlanningTab event={event} hasWebsite={!!extras?.settings} />}
-      {tab === 'sales' && <SalesTab event={event} />}
+      {tab === 'sales' && <SalesTab event={event} upgraded={(guests ?? []).flatMap(g => {
+        const u = g.status === 'registered' ? entry?.upgrades[g.guest_id] : undefined;
+        return u ? [{ invoice_no: g.invoice_no, standard_invoice_no: u.standard_invoice_no }] : [];
+      })} />}
       {tab === 'web' && seesWebOrders && (
         <WebOrdersTab event={event} onInvoiced={() => { void loadGuests(); onChanged(); }} />
       )}

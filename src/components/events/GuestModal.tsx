@@ -12,6 +12,8 @@ import {
  * Adds a free guest, or changes any guest. A ticket guest's days come from
  * their invoice, so for them the days are shown and not sent: the server
  * refuses a ticket guest's days that differ from the invoice's.
+ * 561: a Standard ticket covers any or all of the days, so its guest's days are
+ * chosen here like a free guest's, with nothing more to pay.
  */
 
 export interface GuestSaved {
@@ -33,8 +35,11 @@ export const GuestModal: React.FC<{
   currentUserName?: string | null;
   onClose: () => void;
   onSaved: (r: GuestSaved) => void;
-}> = ({ event, guest, loads, staff, currentUserId, currentUserName, onClose, onSaved }) => {
-  const isTicket = guest?.source === 'ticket';
+  /** 561: this guest has a Standard ticket, and how it is paid ("Paid", "FOC"…). */
+  standard?: string | null;
+}> = ({ event, guest, loads, staff, currentUserId, currentUserName, onClose, onSaved, standard = null }) => {
+  // The days come from the invoice.
+  const isTicket = guest?.source === 'ticket' && !standard;
   const [name, setName] = useState(guest?.name ?? '');
   const [phone, setPhone] = useState(guest?.phone ?? '');
   const [customerId, setCustomerId] = useState(guest?.customer_id ?? '');
@@ -155,6 +160,12 @@ export const GuestModal: React.FC<{
             </>
           ) : (
             <div className="events-rows">
+              {standard && (
+                <div className="events-sub" data-standard-days>
+                  Their {guest?.ticket_option_name ?? 'Standard'} ticket{guest?.invoice_no ? ` (${guest.invoice_no}, ${standard})` : ''} covers
+                  any or all of the days. Changing them costs nothing.
+                </div>
+              )}
               {loads.map(l => {
                 const checked = days.includes(l.day);
                 // The people on the day without this guest, so "full" means

@@ -7,24 +7,26 @@ import { GuestModal, GuestSaved } from './GuestModal';
 import { RegistrationHoldsPanel } from './RegistrationHoldsPanel';
 import { GuestPlanningModal } from './GuestPlanningModal';
 import {
-  DayLoad, EventPlanning, EventRow, EventWebExtras, Guest, GuestExtra, ONLINE_PAYMENT_NOT_PAID, PLAN_BADGE_CLASS, PlanningState, SIGNED_UP_AGAIN,
+  DayLoad, EventEntry, EventPlanning, EventRow, EventWebExtras, Guest, GuestExtra, ONLINE_PAYMENT_NOT_PAID, PLAN_BADGE_CLASS, PlanningState, SIGNED_UP_AGAIN,
   StaffOption, VIP_PERKS, type VipLinkAnswer,
-  VIP_PROVIDER_LABELS, accessCell, allergyCell, answersUpdatedCell, dayLabel, extraOf, fmtDayMonth, fmtTime, fmtWeekday, foodCell,
-  fmtDayList, guestDay, heardFromCell, invoiceStatusLabel, isVipDouble, isVipGuest, normalizeGuestRestored, paymentLabel, paymentTone, planningBadges,
+  VIP_PROVIDER_LABELS, accessCell, allergyCell, answersUpdatedCell, dayLabel, extraOf, fmtDateTime, fmtDayMonth, fmtTime, fmtWeekday, foodCell,
+  fmtDayList, guestDay, guestPayment, heardFromCell, invoiceStatusLabel, isStandardGuest, isUpgradedAway, isVipDouble, isVipGuest, money, normalizeGuestRestored, planningBadges,
   normalizeVipLinkAnswer, planningOf, slug, talksCell, timingCell, vipCheckoutText, vipDoubleText, vipDoubleTitle, vipDoubleVips, vipLink,
 } from './model';
 
 type TypeFilter = 'all' | 'ticket' | 'free';
 type StatusFilter = 'registered' | 'cancelled' | 'all';
 // 436: the event's own website: VIPs, people who registered there, people waiting to be matched.
-type WebFilter = 'all' | 'vip' | 'website' | 'match';
+// 561: an event with paid entry also has the people who signed up free on its website, for staff to look at.
+type WebFilter = 'all' | 'vip' | 'website' | 'match' | 'web_free';
 const WEB_FILTERS: { value: WebFilter; label: string }[] = [
   { value: 'all', label: 'All guests' }, { value: 'vip', label: 'VIP' }, { value: 'website', label: 'Website' },
   { value: 'match', label: 'To match' },
 ];
+const WEB_FREE_FILTER: { value: WebFilter; label: string } = { value: 'web_free', label: 'Free website sign-ups' };
 // 449: To match also shows the cancelled row of someone taken off the list who signed up again (they wait there too).
-const webShown = (g: Guest, x: GuestExtra | null, f: WebFilter) =>
-  f === 'all' || (f === 'vip' ? isVipGuest(g, x) : f === 'website' ? !!x?.website : !!x?.hold || !!x?.signed_up_again);
+const webShown = (g: Guest, x: GuestExtra | null, f: WebFilter, entry: EventEntry | null) =>
+  f === 'all' || (f === 'web_free' ? !!entry?.web_free[g.guest_id] : f === 'vip' ? isVipGuest(g, x) : f === 'website' ? !!x?.website : !!x?.hold || !!x?.signed_up_again);
 
 /** The cell of an answer column while the answers could not be read (K14: never left out silently). */
 export const NOT_LOADED = 'Not loaded';
@@ -66,9 +68,15 @@ export function planningExportColumns(event: EventRow, hasWebsite: boolean, plan
  * day. 380: with the email, the website order (its checkout or staff-link id)
  * and how the invoice was paid, so it lists every registration however it came.
  * 436 round 7: then the planning answers (planningExportColumns).
+ * 561: with paid entry, the Standard ticket a VIP was upgraded from, and the website sign-ups to look at.
  */
 export function guestExportColumns(event: EventRow, extras: EventWebExtras | null = null,
-  planning: EventPlanning | null = null, planningState: PlanningState = 'none'): ExcelColumn<Guest>[] {
+  planning: EventPlanning | null = null, planningState: PlanningState = 'none', entry: EventEntry | null = null): ExcelColumn<Guest>[] {
+  const paid: ExcelColumn<Guest>[] = entry ? [
+    { header: 'Upgraded from', value: g => { const u = entry.upgrades[g.guest_id]; return u ? `Standard${u.standard_invoice_no ? ` · ${u.standard_invoice_no}` : ''}${u.standard_foc ? ' · FOC, then the full VIP price' : u.standard_paid ? '' : ' · not paid'}` : ''; } },
+    { header: 'Website sign-up', value: g => (entry.web_free[g.guest_id] ? `Free, for review${entry.web_free[g.guest_id].ticket_guest_id ? ' · also has a ticket' : ''}`
+      : entry.web_again[g.guest_id] ? `Signed up there too${entry.web_again[g.guest_id].days.length ? ` · ${fmtDayList(entry.web_again[g.guest_id].days)}` : ''}` : '') },
+  ] : [];
   // 436: with the event's website, who is VIP, where they registered, their gift and the link they came by.
   const web: ExcelColumn<Guest>[] = extras?.settings ? [
     // 444: a checkout opened and not paid is not a payment waiting.
@@ -103,6 +111,7 @@ export function guestExportColumns(event: EventRow, extras: EventWebExtras | nul
       ] as ExcelColumn<Guest>[];
     }),
     ...web,
+    ...paid,
     ...planningExportColumns(event, !!extras?.settings, planning, planningState),
   ];
 }
@@ -124,8 +133,10 @@ export const GuestsTab: React.FC<{
   planningState?: PlanningState;
   /** A guest's answers were saved here: read them again. */
   onPlanningSaved?: () => void;
+  /** 561: the event's paid entry, or null where entry is free as before. */
+  entry?: EventEntry | null;
 }> = ({ event, guests, loading, loads, staff, currentUserId, currentUserName, onSaved, onReload, extras = null,
-  planning = null, planningState = 'none', onPlanningSaved }) => {
+  planning = null, planningState = 'none', onPlanningSaved, entry = null }) => {
   const [search, setSearch] = useState('');
   const [day, setDay] = useState('');
   const [type, setType] = useState<TypeFilter>('all');
@@ -152,7 +163,7 @@ export const GuestsTab: React.FC<{
       const x = extraOf(extras, g);
       // 436: a VIP's parked free record is their own: shown only with the cancelled ones.
       if (x?.parked && status === 'registered') return false;
-      if (!webShown(g, x, webFilter)) return false;
+      if (!webShown(g, x, webFilter, entry)) return false;
       if (status !== 'all' && g.status !== status) return false;
       if (type !== 'all' && g.source !== type) return false;
       if (day && !guestDay(g, day)) return false;
@@ -163,14 +174,17 @@ export const GuestsTab: React.FC<{
         || (g.phone ?? '').toLowerCase().includes(q)
         || (qDigits.length >= 3 && (g.phone ?? '').replace(/\D/g, '').includes(qDigits));
     });
-  }, [guests, search, day, type, status, extras, webFilter]);
+  }, [guests, search, day, type, status, extras, webFilter, entry]);
 
   const registered = guests.filter(g => g.status === 'registered');
+  // 561: a Standard record put aside for its VIP upgrade is not a cancelled guest.
+  const upgradedAway = guests.filter(g => isUpgradedAway(entry, g)).length;
+  const webFree = registered.filter(g => entry?.web_free[g.guest_id]);
   const counts = {
     registered: registered.length,
     ticket: registered.filter(g => g.source === 'ticket').length,
     free: registered.filter(g => g.source === 'free').length,
-    cancelled: guests.length - registered.length,
+    cancelled: guests.length - registered.length - upgradedAway,
     vip: registered.filter(g => isVipGuest(g, extraOf(extras, g))).length,
     match: extras?.holds.length ?? 0,
   };
@@ -269,13 +283,23 @@ export const GuestsTab: React.FC<{
         <RegistrationHoldsPanel holds={extras.holds} canClose={extras.can_close_holds} onChanged={() => { void onReload(); }}
           guests={guests} extras={extras} />
       )}
+      {webFree.length > 0 && (
+        <div className="alert alert-warning" role="status" data-web-free-note><span>⚠</span>
+          <div style={{ flex: 1 }}>
+            <strong>{webFree.length} free website sign-up{webFree.length === 1 ? '' : 's'} to look at.</strong>{' '}
+            The website still signs people up free; nobody is charged, changed or cancelled by itself. If someone should
+            pay, cancel their free entry here, then sell them the Standard ticket{entry ? ` (${money(entry.standard_price)})` : ''} on an invoice.
+          </div>
+          {webFilter !== 'web_free' && <button className="btn btn-secondary btn-sm" onClick={() => setWebFilter('web_free')}>Show them</button>}
+        </div>
+      )}
       {hasWeb && (
         <div className="events-seg events-web-filter" role="group" aria-label="Website filter">
-          {WEB_FILTERS.map(f => (
+          {(entry ? [...WEB_FILTERS, WEB_FREE_FILTER] : WEB_FILTERS).map(f => (
             <button key={f.value} type="button" aria-pressed={webFilter === f.value}
               className={`btn btn-sm ${webFilter === f.value ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => setWebFilter(f.value)}>
-              {f.label}{f.value === 'vip' ? ` (${counts.vip})` : f.value === 'match' ? ` (${counts.match})` : ''}
+              {f.label}{f.value === 'vip' ? ` (${counts.vip})` : f.value === 'match' ? ` (${counts.match})` : f.value === 'web_free' ? ` (${webFree.length})` : ''}
             </button>
           ))}
         </div>
@@ -309,9 +333,9 @@ export const GuestsTab: React.FC<{
           </div>
         )}
         <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
-          <ExcelExportButton rows={filtered} columns={guestExportColumns(event, extras, planning, planningState)}
+          <ExcelExportButton rows={filtered} columns={guestExportColumns(event, extras, planning, planningState, entry)}
             filename={`event-guests-${slug(event.name)}`} sheetName="Guests" />
-          {event.can_run && (
+          {event.can_run && !entry && (
             <button className="btn btn-primary" onClick={() => setEditing({ guest: null })}>
               <UserPlus size={15} /> Add guest
             </button>
@@ -322,7 +346,7 @@ export const GuestsTab: React.FC<{
       {!(loading && guests.length === 0) && (
         <div className="events-count-line">
           Showing {filtered.length} of {guests.length} · {counts.registered} registered
-          ({counts.ticket} ticket, {counts.free} free){counts.cancelled ? ` · ${counts.cancelled} cancelled` : ''}
+          ({counts.ticket} ticket, {counts.free} free){counts.cancelled ? ` · ${counts.cancelled} cancelled` : ''}{upgradedAway ? ` · ${upgradedAway} upgraded to VIP` : ''}
           {hasWeb ? ` · ${counts.vip} VIP` : ''}
         </div>
       )}
@@ -337,7 +361,8 @@ export const GuestsTab: React.FC<{
               <p style={{ fontWeight: 600 }}>{guests.length === 0 ? 'No guests yet' : 'No guest matches'}</p>
               <p style={{ fontSize: 13 }}>
                 {guests.length === 0
-                  ? 'Tickets sold on invoices appear here by themselves; free guests are added with Add guest.'
+                  ? entry ? 'Standard and VIP tickets sold on invoices appear here by themselves, and so do website sign-ups.'
+                  : 'Tickets sold on invoices appear here by themselves; free guests are added with Add guest.'
                   : 'Change the search or the filters.'}
               </p>
             </div>
@@ -355,6 +380,12 @@ export const GuestsTab: React.FC<{
                   const double = isVipDouble(extras, g);
                   const plan = planningOf(planning, g);
                   const badges = planningBadges(plan, event, planning?.hours);
+                  // 561: with paid entry.
+                  const aside = isUpgradedAway(entry, g);
+                  const upgrade = g.status === 'registered' ? entry?.upgrades[g.guest_id] : undefined;
+                  const free = g.status === 'registered' ? entry?.web_free[g.guest_id] : undefined;
+                  const freeTicket = free?.ticket_guest_id ? guests.find(t => t.guest_id === free.ticket_guest_id) : undefined;
+                  const again = g.status === 'registered' ? entry?.web_again[g.guest_id] : undefined;
                   return (
                   <tr key={g.guest_id} data-guest={g.guest_id} className={g.status === 'cancelled' ? 'events-row-cancelled' : undefined}>
                     <td>
@@ -407,7 +438,8 @@ export const GuestsTab: React.FC<{
                       {g.customer_id && <div className="events-sub">Customer: {g.customer_name ?? 'linked'}</div>}
                       {x?.referral?.note && <div className="events-sub" data-referral-note>{x.referral.note}</div>}
                       {g.status === 'cancelled' && (
-                        <div><span className="badge badge-muted">Cancelled</span>
+                        aside ? <div data-upgraded-away><span className="badge badge-muted">{g.cancelled_reason}</span></div>
+                        : <div><span className="badge badge-muted">Cancelled</span>
                           {g.cancelled_reason && <span className="events-sub"> {g.cancelled_reason}</span>}</div>
                       )}
                     </td>
@@ -427,14 +459,35 @@ export const GuestsTab: React.FC<{
                         <span>
                           {g.ticket_option_name ?? 'Ticket'}
                           {g.invoice_no ? <>{' · '}<span className="events-nowrap">{g.invoice_no}</span></> : ''}
-                          {' · '}<span className={`events-pay-${paymentTone(g.invoice_status)}`}>{paymentLabel(g.invoice_status)}</span>
+                          {' · '}<span className={`events-pay-${guestPayment(entry, g).tone}`}>{guestPayment(entry, g).label}</span>
                         </span>
                       ) : <span className="badge badge-primary">Free</span>}
+                      {upgrade && (
+                        <div className={`events-sub${upgrade.standard_paid || upgrade.standard_foc ? '' : ' events-text-danger'}`} data-upgraded-from>
+                          {upgrade.standard_foc ? 'Full VIP price. Came in free (FOC) before' : upgrade.standard_paid ? 'Upgraded from Standard' : 'Their Standard ticket is not paid'}{upgrade.standard_invoice_no ? ` (${upgrade.standard_invoice_no})` : ''}
+                        </div>
+                      )}
+                      {free && (
+                        <div data-web-free>
+                          <span className="badge badge-accent" title="They signed up free on the website. Nobody is charged by itself.">Website, for review</span>
+                          {free.signed_up_at && <div className="events-sub">Signed up {fmtDateTime(free.signed_up_at)}</div>}
+                          {free.ticket_guest_id && (
+                            <div className="events-sub events-text-danger">
+                              Also has a ticket{freeTicket ? `: ${freeTicket.ticket_option_name ?? 'Ticket'}${freeTicket.invoice_no ? ` · ${freeTicket.invoice_no}` : ''}` : ''}. Cancel one of the two.
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {again && (
+                        <div className="events-sub" data-web-again>
+                          Signed up on the website too{again.days.length ? `, for ${fmtDayList(again.days)}` : ''}. Nothing was changed.
+                        </div>
+                      )}
                     </td>
                     <td>{g.registered_by_name ?? <span className="events-muted">—</span>}</td>
                     <td style={{ maxWidth: 220, overflowWrap: 'anywhere' }}>{g.notes ?? ''}</td>
                     <td>
-                      {event.can_run && (
+                      {event.can_run && !aside && (
                         <div className="events-actions">
                           <button className="btn btn-secondary btn-sm btn-icon" title="Edit guest" aria-label={`Edit ${g.name}`}
                             onClick={() => setEditing({ guest: g })}><Pencil size={13} /></button>
@@ -480,11 +533,13 @@ export const GuestsTab: React.FC<{
       </div>
       <div className="events-sub" style={{ marginTop: 8 }}>
         Ticket guests come from their invoice: cancelling or correcting the invoice changes them.
+        {entry && ' A Standard guest\'s days are changed here, with Edit, at no charge.'}
       </div>
 
       {editing && (
         <GuestModal event={event} guest={editing.guest} loads={loads} staff={staff}
           currentUserId={currentUserId} currentUserName={currentUserName}
+          standard={editing.guest && editing.guest.status === 'registered' && isStandardGuest(entry, editing.guest) ? guestPayment(entry, editing.guest).label : null}
           onClose={() => setEditing(null)}
           onSaved={r => { setEditing(null); onSaved(r); }} />
       )}

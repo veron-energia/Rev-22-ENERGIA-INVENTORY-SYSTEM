@@ -12,7 +12,7 @@ import {
  * database keeps the limit at every sale, correction, reopened invoice and
  * website order; this page only shows it, and changes it through
  * event_vip_limit_save. A person is one place whatever days they come on, and
- * free guests take none. A database without 560 has neither function: nothing
+ * free guests take none, nor does a Standard ticket (561). A database without 560 has neither function: nothing
  * is shown, and the page is as before.
  */
 
@@ -59,8 +59,10 @@ export const VipPlacesLine: React.FC<{
   /** The signed-in person is an Owner or Manager. The server has the last word (can_edit, and the save itself). */
   mayEdit: boolean;
   ended: boolean;
+  /** 561: entry is a Standard ticket on an invoice: staff add no free guest. */
+  paidEntry?: boolean;
   onSaved: (text: string) => void;
-}> = ({ event, vip, mayEdit, ended, onSaved }) => {
+}> = ({ event, vip, mayEdit, ended, paidEntry = false, onSaved }) => {
   const [editing, setEditing] = useState(false);
   const p = vip.places;
   const retry = <button type="button" className="btn btn-secondary btn-sm" onClick={() => void vip.load()}>Retry</button>;
@@ -100,7 +102,7 @@ export const VipPlacesLine: React.FC<{
                 <>
                   No more VIP tickets can be sold until a VIP is cancelled
                   {p.checkouts > 0 && ', a website checkout runs out unpaid (70 minutes)'} or {canEdit ? 'you raise the limit' : 'an Owner or Manager raises the limit'}.
-                  Free guests can still be added.
+                  {paidEntry ? 'Standard tickets can still be sold.' : 'Free guests can still be added.'}
                 </>
               )}
               {tone === 'over' && (
@@ -120,7 +122,7 @@ export const VipPlacesLine: React.FC<{
         </div>
       </div>
       {editing && canEdit && (
-        <VipLimitModal event={event} vip={vip} places={p} onClose={() => setEditing(false)}
+        <VipLimitModal event={event} vip={vip} places={p} paidEntry={paidEntry} onClose={() => setEditing(false)}
           onSaved={text => { setEditing(false); onSaved(text); }} />
       )}
     </>
@@ -132,9 +134,10 @@ const VipLimitModal: React.FC<{
   event: EventRow;
   vip: VipPlacesRead;
   places: VipPlaces;
+  paidEntry: boolean;
   onClose: () => void;
   onSaved: (text: string) => void;
-}> = ({ event, vip, places: p, onClose, onSaved }) => {
+}> = ({ event, vip, places: p, paidEntry, onClose, onSaved }) => {
   const was = p.limit === null ? '' : String(p.limit);
   const [choice, setChoice] = useState<Choice>('limit');
   const [typed, setTyped] = useState(was);
@@ -221,8 +224,8 @@ const VipLimitModal: React.FC<{
           {event.days.length > 1
             ? <>One person is one place, whichever days they come ({fmtDayList(event.days.map(d => d.day))}). </>
             : <>One person is one place. </>}
-          Everyone with a ticket counts, paid or not, and so do website payments waiting for their invoices and website
-          checkouts open now. Free guests do not.
+          Everyone with a {paidEntry && 'VIP '}ticket counts, paid or not, and so do website payments waiting for their invoices and website
+          checkouts open now. {paidEntry ? 'Standard and free guests do not.' : 'Free guests do not.'}
         </div>
         {err && <div className="alert alert-danger" role="alert" style={{ marginBottom: 0 }}><span>⚠</span><div>{err}</div></div>}
       </div>
