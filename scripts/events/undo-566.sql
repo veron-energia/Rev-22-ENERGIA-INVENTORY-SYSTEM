@@ -3,7 +3,7 @@
 -- again as before 566: a transfer without an end, and all of them at the counter too; when a transfer's money was confirmed
 -- is kept in the audit log alone.
 -- In ONE transaction (it refuses otherwise). It waits a moment for event_vip_orders, and then gives up with nothing changed: run
--- it again. Undo this before undo-565.sql.
+-- it again. Undo this before undo-565.sql, and after undo-567.sql (this one refuses while 567 is in).
 set local lock_timeout = '240ms';
 do $undo$
 declare
@@ -22,6 +22,8 @@ begin
   if current_setting('lock_timeout') <> '240ms' then
     raise exception 'undo-566: run it in one transaction (begin; this file; commit;). Nothing was changed.'; end if;
   if to_regprocedure('public.event_vip_held(uuid,uuid)') is null then raise exception 'undo-566: 566 is not in. Nothing was changed.'; end if;
+  if to_regprocedure('public.event_hold_standard_tickets(uuid,uuid[])') is not null then
+    raise exception 'undo-566: 567 is in, and goes out first (undo-567.sql). Nothing was changed.'; end if;
   for i in 1 .. cardinality(c_now) by 2 loop
     if md5(pg_get_functiondef(to_regprocedure('public.' || c_now[i]))) is distinct from c_now[i + 1] then
       raise exception 'undo-566: public.% was changed after 566, so this would undo that too. Nothing was changed.', c_now[i]; end if;

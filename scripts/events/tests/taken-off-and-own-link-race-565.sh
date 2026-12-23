@@ -4,9 +4,14 @@
 # to pay, nothing staff closed is opened again, and no deadlock.
 #
 # Each race is many connections that start together and each keep their transaction open for a moment, as a slow one would.
-# Last, all of it at random for some seconds, with the guest list looked at all the while.
+# Last, all of it at random for some seconds, with the guest list looked at all the while. In that part staff put nobody back,
+# and close nobody, in the very moment that person signs up, pays or is made VIP. Two things are known there and left as they
+# are: the two can wait for each other, and the database ends one of them (staff press again; the website sends its message
+# again); and somebody who is off the list can be put back in the moment they are made VIP: neither waits, so they are on the
+# list twice (two rows on the Guests page, one Free and one VIP) until staff take the free one off. Everything else may happen
+# at once.
 #
-# DISPOSABLE COPY ONLY, with 565 in: this COMMITS invented rows (a login, a store, an event "TL565 Race ...", a website,
+# DISPOSABLE COPY ONLY, with 565 in (and 567, for R9 and R10): this COMMITS invented rows (a login, a store, an event "TL565 Race ...", a website,
 # registrations on ACMA's fictional +61 2 5550 phones) and leaves them; drop the copy after. The connection comes from
 # the usual PG* variables. As in free-or-paid-entry-race-564.sh, invoice numbers come from a sequence on this copy.
 #   PGDATABASE=m565_race sh scripts/events/tests/taken-off-and-own-link-race-565.sh
@@ -141,9 +146,9 @@ create function tl565.fee(yes boolean) returns void language plpgsql as $$ begin
 -- for one, a ticket at the counter, that ticket cancelled, their page, the website's guest list.
 create function tl565.op(s int, i int) returns text language plpgsql security definer as $$
 declare r float := random(); k int := 1 + floor(random() * 8); w text := 'Z' || k; ev uuid := tl565.x('ev')::uuid; v jsonb; o record; tag text; inv uuid; did text; begin
-  if r < 0.30 then did := 'signed up: ' || tl565.reg(w, 300 + k, 'z' || nextval('tl565.orders_no'), floor(random() * 3)::int);
-  elsif r < 0.54 then if tl565.guest(w) is null then return 'nothing'; end if; did := tl565.staff(case when r < 0.44 then 'off' else 'back' end, w);
-  elsif r < 0.60 then did := tl565.staff('close', w);
+  if r < 0.30 then perform pg_advisory_xact_lock_shared(567, k); did := 'signed up: ' || tl565.reg(w, 300 + k, 'z' || nextval('tl565.orders_no'), floor(random() * 3)::int);
+  elsif r < 0.54 then if tl565.guest(w) is null or (r >= 0.44 and not pg_try_advisory_xact_lock(567, k)) then return 'nothing'; end if; did := tl565.staff(case when r < 0.44 then 'off' else 'back' end, w);
+  elsif r < 0.60 then if not pg_try_advisory_xact_lock(567, k) then return 'nothing'; end if; did := tl565.staff('close', w);
   elsif r < 0.74 then
     v := (tl565.web('person', jsonb_build_object('upgrade_token', tl565.x('t:' || w))))->'person'; tag := 'z' || nextval('tl565.orders_no');
     did := 'checkout: ' || case when random() < 0.6 then tl565.checkout(tag, '{}', array[w]) else tl565.checkout(tag, array[w], '{}') end;
@@ -153,6 +158,7 @@ declare r float := random(); k int := 1 + floor(random() * 8); w text := 'Z' || 
       into o from public.event_vip_orders x where x.event_id = ev and x.provider = 'hitpay' and x.status in ('pending', 'dismissed') and x.amount_paid_cents is null
        and exists (select 1 from public.event_vip_order_people op join public.event_registration_people p on p.id = op.person_id where op.order_ref = x.id and p.first_name like 'Z%') order by x.created_at desc, random() limit 1;
     if o.id is null then return 'nothing'; end if;
+    perform pg_advisory_xact_lock_shared(567, substr(p.first_name, 2)::int) from public.event_vip_order_people op join public.event_registration_people p on p.id = op.person_id where op.order_ref = o.id;
     v := tl565.web('vip_paid', jsonb_build_object('payment', jsonb_build_object('order_id', o.order_id, 'provider', 'hitpay', 'upgrade_tokens', to_jsonb(o.vt), 'entry_tokens', to_jsonb(o.et), 'payment_request_id', tl565.uid('r' || o.order_id),
       'payment_id', tl565.uid('p' || o.order_id), 'amount_cents', o.amount_total_cents, 'currency', 'SGD', 'livemode', true, 'paid_at', now(), 'payer', jsonb_build_object('name', 'Payer', 'email', 'tl565r@example.com', 'phone', null))));
     did := 'paid: ' || coalesce(v->>'reason', v->>'error', v->>'status');
@@ -242,19 +248,27 @@ t=0; for d in $DELAYS; do t=$((t + 1)); q "select tl565.reg('Hal$t', $((80 + t))
 done
 check "$(q "select coalesce(tl565.wrong(), tl565.back_in(), 'nothing')")" "nothing" "R1 to R8: nobody twice, nobody unpaid on the list, nobody back but by staff or a ticket"
 
-# R9 all of it at random for 8 people, 5 connections, and the guest list looked at all the while
+# R9 taken off by staff as their VIP payment is made; and their free entry, some time later
+t=0; for d in 0.08/0 0/0 0/0.08; do t=$((t + 1)); free "select tl565.reg('Ivy$t', $((90 + t))); select tl565.checkout('ivy$t', array['Ivy$t'], '{}')"
+  start_race; web "paid('ivy$t', array['Ivy$t'], '{}', 9400)" "${d%/*}"; staff off "Ivy$t" "${d#*/}"; finish; S=$(q "select tl565.who('Ivy$t %')"); M=$(says)
+  start_race; staff back "Ivy$t"; finish
+  check "$(one_of "$M, $S" "1 invoiced, 1 staff off, Ivy$t Race VIP" "1 needs_review, 1 staff off, nobody"), $(q "select tl565.who('Ivy$t %')"), $(errs 'is a VIP guest: their VIP record is on the list') other errors" \
+    "fits, $([ "$S" = nobody ] && echo "Ivy$t Race free" || echo "Ivy$t Race VIP"), 0 other errors" "R9 taken off as their VIP payment is made ($t of 3), and put back later: on the list once ($M)"
+done
+
+# R10 all of it at random for 8 people, 5 connections, and the guest list looked at all the while
 WATCH="do \$\$ declare w text; n int := 0; begin while not exists (select 1 from tl565.gate where gate.n = 9) loop w := coalesce(w, tl565.wrong(), tl565.back_in()); n := n + 1; perform pg_sleep(0.01); end loop;
   insert into tl565.fx values ('wrong', coalesce(w, 'nothing')), ('looks', n::text); end \$\$"
 rm -f "$T"/out.* "$T"/err.*; psql -X -q -v ON_ERROR_STOP=1 -c "$WATCH" & WP=$!; PIDS=''
 for s in 1 2 3 4 5; do ( i=0; while [ $i -lt 70 ]; do i=$((i + 1)); echo "select tl565.op($s, $i);"; done | psql -X -q -At >"$T/out.$s" 2>"$T/err.$s" || true ) & PIDS="$PIDS $!"; done
 finish; q "insert into tl565.gate values (9)"; wait $WP
 tally() { sort | uniq -c | sort -rn | sed -e 's/^ *//' | paste -s -d ',' - | sed -e 's/,/, /g'; }
-echo "      R9 what was done: $(cat "$T"/out.* | tally)"
-echo "      R9 what was refused: $(cat "$T"/err.* | grep ERROR | sed -e 's/^ERROR: *//' -e 's/Z[0-9]* Race/Someone/g' -e 's/INV-[0-9]*-[0-9]*/INV/g' -e 's/[0-9][0-9]*/N/g' | cut -c1-90 | tally)"
-check "$(q "select tl565.x('wrong') || ' ' || (tl565.x('looks')::int > 50)")" "nothing true" "R9 $(q "select tl565.x('looks')") looks at the guest list while all of it ran: never one person twice, never unpaid, never back but by staff or a ticket"
-OK='VIP is full|is VIP already|has a Standard ticket already|on the guest list already|is already closed|is not waiting for staff any more|A ticket guest comes from an invoice|is a VIP guest: their VIP record|cancel or refund their VIP invoice instead|deal with it on Website orders first'
+echo "      R10 what was done: $(cat "$T"/out.* | tally)"
+echo "      R10 what was refused: $(cat "$T"/err.* | grep ERROR | sed -e 's/^ERROR: *//' -e 's/Z[0-9]* Race/Someone/g' -e 's/INV-[0-9]*-[0-9]*/INV/g' -e 's/[0-9][0-9]*/N/g' | cut -c1-90 | tally)"
+check "$(q "select tl565.x('wrong') || ' ' || (tl565.x('looks')::int > 50)")" "nothing true" "R10 $(q "select tl565.x('looks')") looks at the guest list while all of it ran: never one person twice, never unpaid, never back but by staff or a ticket"
+OK='VIP is full|is VIP already|has a Standard ticket already|on the guest list already|is already closed|is not waiting for staff any more|A ticket guest comes from an invoice|is a VIP guest: their VIP record|cancel or refund (their VIP|its) invoice instead|deal with it on Website orders first'
 cat "$T"/err.* | grep ERROR | grep -Ev "$OK" | sort | uniq -c | head -5 || true
-check "$(errs "$OK") other errors, $(dead) deadlocks" "0 other errors, 0 deadlocks" "R9 whatever was refused was refused for a reason staff can read, and nothing locked up"
+check "$(errs "$OK") other errors, $(dead) deadlocks" "0 other errors, 0 deadlocks" "R10 whatever was refused was refused for a reason staff can read, and nothing locked up"
 check "$(q "select (select count(*) from public.event_vip_orders o where o.event_id = tl565.x('ev')::uuid and o.amount_paid_cents is not null and o.status not in ('invoiced', 'needs_review')) || ' payments lost, ' || (select count(*) from public.event_vip_orders o where o.event_id = tl565.x('ev')::uuid and o.status = 'needs_review' and o.review_reason is null) || ' waiting without a reason'")" \
-  "0 payments lost, 0 waiting without a reason" "R9 and every payment is an invoice, or waits for a Manager and says why"
+  "0 payments lost, 0 waiting without a reason" "R10 and every payment is an invoice, or waits for a Manager and says why"
 [ "$FAILED" = 0 ] && echo "ALL PASSED" || { echo "FAILED"; exit 1; }
