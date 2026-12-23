@@ -10,7 +10,7 @@ import {
   WEB_ORDER_MODE_LABELS, alreadyVipConfirmText, alreadyVipText, fmtDate, fmtDateTime, money, normalizeVipDoubles,
   normalizeVipOrderList, sgStamp, slug, vipCheckoutText, vipOrderAlreadyVip, vipOrderCanClose,
   vipOrderCanDismiss, vipOrderCanInvoice, vipOrderCanRestore, vipOrderCheckoutClosed, vipOrderClosedRefunded, vipOrderRefundOpen,
-  vipCheckoutGroupText, vipOrderUnpaidCheckout, vipOrderGetsVip, vipOrderHasEntry, vipOrderTicketCounts, vipPersonTicketText,
+  vipCheckoutGroupText, vipOrderHoldText, vipOrderUnpaidCheckout, vipOrderGetsVip, vipOrderHasEntry, vipOrderTicketCounts, vipPersonTicketText,
 } from './model';
 
 /*
@@ -45,6 +45,9 @@ import {
  * 564: an order can also buy the entry fee (a Standard ticket) or a VIP upgrade, for each person. Then the section is
  * called Website payments, each person shows their ticket and amount, and the sentences name the real tickets.
  * An event whose website takes no entry fee, with only VIP orders, is as before.
+ *
+ * 566: a transfer nobody has confirmed holds its VIP places on the website for a time only, and its row says until when,
+ * or that this is over. Create invoices confirms its money: if VIP is full then, it waits here, and its money counts.
  */
 
 type Filter = 'current' | 'waiting' | 'all';
@@ -286,6 +289,7 @@ export const VipOrdersSection: React.FC<{
                           : o.status === 'pending' && o.expired ? 'Checkout expired' : VIP_ORDER_STATUS_LABELS[o.status]}
                       </span>
                       {o.review_reason && o.status !== 'invoiced' && <div className="events-sub">{o.review_reason}</div>}
+                      {vipOrderHoldText(o) && <div className="events-sub" data-vip-hold>{vipOrderHoldText(o)}</div>}
                       {(() => {
                         const already = alreadyVipText(o, vipOrderAlreadyVip(o, doubles));
                         return already && <div className="events-sub events-vip-refund" data-already-vip={o.order_id}>{already}</div>;

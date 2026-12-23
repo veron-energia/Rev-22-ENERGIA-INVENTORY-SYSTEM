@@ -3,7 +3,7 @@ import { Crown, Pencil } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Modal } from '../ui';
 import {
-  EventRow, VipPlaces, fmtDayList, loadTone, normalizeVipPlaces, vipLimitProblem, vipPlacesHeldText, vipPlacesText,
+  EventRow, VipPlaces, fmtDayList, loadTone, normalizeVipPlaces, vipLimitProblem, vipPlacesHeldText, vipPlacesText, vipPlacesUnpaidHow, vipPlacesUnpaidText,
 } from './model';
 
 /*
@@ -14,6 +14,9 @@ import {
  * event_vip_limit_save. A person is one place whatever days they come on, and
  * free guests take none, nor does a Standard ticket (561). A database without 560 has neither function: nothing
  * is shown, and the page is as before.
+ *
+ * 566: the places taken and left are those the sale here is compared with, the guest list and the website payments that
+ * have arrived. Who holds a place on the website without having paid yet is told apart: a sale goes ahead of them.
  */
 
 const isMissing = (code: string | undefined) => code === 'PGRST202' || code === '42883';
@@ -79,8 +82,9 @@ export const VipPlacesLine: React.FC<{
   const canEdit = mayEdit && p.can_edit;
   // Without a limit there is nothing to tell staff. An Owner or Manager can set one while the event sells tickets.
   if (p.limit === null && !editing && (!canEdit || ended || event.options.length === 0)) return null;
-  const tone = loadTone({ capacity: p.limit, registered: p.people });
+  const tone = loadTone({ capacity: p.limit, registered: p.taken });
   const held = vipPlacesHeldText(p);
+  const unpaid = vipPlacesUnpaidText(p);
   return (
     <>
       <div className="events-line" data-vip-places={p.limit === null ? 'none' : tone}>
@@ -100,8 +104,7 @@ export const VipPlacesLine: React.FC<{
               {tone === 'open' && event.days.length > 1 && <>One person is one place, whichever of the {event.days.length} days they come.</>}
               {tone === 'full' && (
                 <>
-                  No more VIP tickets can be sold until a VIP is cancelled
-                  {p.checkouts > 0 && ', a website checkout runs out unpaid (70 minutes)'} or {canEdit ? 'you raise the limit' : 'an Owner or Manager raises the limit'}.
+                  No more VIP tickets can be sold until a VIP is cancelled or {canEdit ? 'you raise the limit' : 'an Owner or Manager raises the limit'}.{' '}
                   {paidEntry ? 'Standard tickets can still be sold.' : 'Free guests can still be added.'}
                 </>
               )}
@@ -111,6 +114,12 @@ export const VipPlacesLine: React.FC<{
                     ? 'On Website orders, refund one and close its order, or make room: cancel a VIP or raise the limit.'
                     : 'An Owner or Manager refunds one or makes room.'}
                 </>
+              )}
+              {unpaid && (
+                <div data-vip-unpaid>
+                  On the website {unpaid}. {tone !== 'open' ? 'VIP is full for them too: if they pay now, their order waits on Website orders for a refund or more room.'
+                    : `${p.people - p.taken === 1 ? 'Their place is' : 'Their places are'} held on the website only: a VIP sold here goes ahead of them.`}
+                </div>
               )}
             </div>
           )}
@@ -159,6 +168,7 @@ const VipLimitModal: React.FC<{
   const wanted = choice === 'none' ? null : Number(typed);
   const changed = choice === 'none' ? p.limit !== null : touched && typed.trim() !== was;
   const held = vipPlacesHeldText(p);
+  const unpaid = vipPlacesUnpaidText(p);
 
   const save = async () => {
     if (busy) return;
@@ -200,6 +210,7 @@ const VipLimitModal: React.FC<{
         <div className="events-preview" data-vip-now>
           <strong>{vipPlacesText(p)}</strong>
           {held && <span>{held}</span>}
+          {unpaid && <span>On the website {unpaid}</span>}
         </div>
         {radio('limit', 'Limit the VIP places')}
         {choice === 'limit' && (
@@ -211,7 +222,7 @@ const VipLimitModal: React.FC<{
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} />
             {changed && !problem && wanted !== null && (
               <span className="events-sub" data-vip-after>
-                {wanted > p.people ? `${wanted - p.people} left once saved` : wanted === p.people ? 'Full once saved' : `Still ${p.people - wanted} over once saved`}
+                {wanted > p.taken ? `${wanted - p.taken} left once saved` : wanted === p.taken ? 'Full once saved' : `Still ${p.taken - wanted} over once saved`}
               </span>
             )}
           </div>
@@ -224,8 +235,13 @@ const VipLimitModal: React.FC<{
           {event.days.length > 1
             ? <>One person is one place, whichever days they come ({fmtDayList(event.days.map(d => d.day))}). </>
             : <>One person is one place. </>}
-          Everyone with a {paidEntry && 'VIP '}ticket counts, paid or not, and so do website payments waiting for their invoices and website
-          checkouts open now. {paidEntry ? 'Standard and free guests do not.' : 'Free guests do not.'}
+          Everyone with a {paidEntry && 'VIP '}ticket counts, paid or not, and so do website payments {p.transfer_hours === null
+            ? 'waiting for their invoices and website checkouts open now' : 'that have arrived and wait for their invoices'}.{' '}
+          {paidEntry ? 'Standard and free guests do not.' : 'Free guests do not.'}
+          {p.transfer_hours !== null && (
+            <> On the website, a checkout holds its place for 70 minutes, and a transfer nobody confirms for {p.transfer_hours} hours; a VIP sold here
+              goes ahead of them.</>
+          )}
         </div>
         {err && <div className="alert alert-danger" role="alert" style={{ marginBottom: 0 }}><span>⚠</span><div>{err}</div></div>}
       </div>
@@ -251,9 +267,11 @@ export const TicketVipPlaces: React.FC<{
   useEffect(() => { void load(); }, [load, readAgain]);
   if (!p || p.limit === null || p.left === null) return null;
   if (adding <= p.left) {
+    const unpaid = p.people - p.taken;
     return (
       <div data-ticket-vip-places style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
         VIP places: {p.left} of {p.limit} left.
+        {adding > 0 && unpaid > 0 && ` On the website ${unpaid === 1 ? '1 person has' : `${unpaid} people have`} no confirmed VIP payment yet (${vipPlacesUnpaidHow(p)}): this sale goes ahead of them.`}
       </div>
     );
   }

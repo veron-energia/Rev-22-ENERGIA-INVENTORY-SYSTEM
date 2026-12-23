@@ -627,11 +627,11 @@ select pg_temp.check(pg_temp.sell('staff', 'x', 'up', jsonb_build_array(pg_temp.
 select pg_temp.check(pg_temp.ok(pg_temp.pay('staff', 'c_fail')) and pg_temp.money('c_fail') = 'paid/10.00/10.00' and pg_temp.val(format('select count(*) from public.invoice_payments where invoice_id = %L', pg_temp.fx('c_fail'))) = '1', 'L4 paid properly, once');
 -- The last VIP place, held by a website checkout whose card payment fails (the website sends no payment then).
 select pg_temp.check(pg_temp.reg('live', 'Yq', 445) @> '{"ok": true}' and pg_temp.set_limit('owner', 'ev', (select people + 1 from public.event_vip_count(pg_temp.fx('ev')))) ->> 'err' is null, 'L5 one VIP place left');
-select pg_temp.check(not (pg_temp.checkout('y1', array['Yq']) ? 'err') and pg_temp.sell('staff', 'x', 'up', jsonb_build_array(pg_temp.person('Fay Vlimit', 444)))->>'msg' ~ '^VIP is full',
-  'L5 while someone is paying for it on the website, it is not sold at the counter');
+select pg_temp.check(not (pg_temp.checkout('y1', array['Yq']) ? 'err') and pg_temp.sold('c_last', 'up', jsonb_build_array(pg_temp.person('Fay Vlimit', 444))),
+  'L5 while someone is paying for it on the website, the counter sells it all the same: nobody has paid for it yet (566, the owner, 22 Dec 2026)');
+select pg_temp.check((select people from public.event_vip_count(pg_temp.fx('ev'))) = pg_temp.limit_is('ev') + 1, 'L5 whoever is still paying has no place any more');
 select pg_temp.run_out('y1');
 select pg_temp.check(pg_temp.invoices_of('y1') = 0 and (pg_temp.person_of('Yq')).vip_guest_id is null and pg_temp.listed('Yq Vlimit') = 1, 'L5 their payment fails: no invoice and no VIP, and their free entry stands');
-select pg_temp.check(pg_temp.sold('c_last', 'up', jsonb_build_array(pg_temp.person('Fay Vlimit', 444))), 'L5 the hold run out, the place goes to the next upgrade');
 select pg_temp.check((select people from public.event_vip_count(pg_temp.fx('ev'))) = pg_temp.limit_is('ev'), 'L5 and VIP is full');
 select pg_temp.check(pg_temp.paid('y1', array['Yq']) @> '{"status": "needs_review"}' and (pg_temp.o('y1')).review_reason ~ 'VIP is full' and pg_temp.invoices_of('y1') = 0, 'L5 their payment after all that: kept for a Manager, with no invoice');
 select pg_temp.check((select on_list from public.event_vip_count(pg_temp.fx('ev'))) <= pg_temp.limit_is('ev') and pg_temp.set_limit('owner', 'ev', 60) @> '{"limit": 60}', 'L5 and the guest list is within the limit');
@@ -926,6 +926,9 @@ select pg_temp.check(pg_temp.ok(pg_temp.correct('staff', 'p_poe_vip', pg_temp.ba
 -- Several at once; the same invoice; VIP full; the FOC taken off in time.
 select pg_temp.check(jsonb_typeof(pg_temp.free('staff', 'p_trio', jsonb_build_array(pg_temp.person('Pol Vlimit', 519), pg_temp.person('Pru Vlimit', 519), pg_temp.person('Paz Vlimit', 520)))) = 'string' and pg_temp.ok(pg_temp.confirm('manager', 'p_trio')), 'P9 three people free on one line');
 select pg_temp.check(pg_temp.sell('staff', 'x', 'std', jsonb_build_array(pg_temp.person('Pod Vlimit', 521)), null, '{"foc_quantity": 1, "foc_reason": "ST561 free"}', '{}', jsonb_build_array(pg_temp.line('vip', jsonb_build_array(pg_temp.person('Pod Vlimit', 521)))))->>'msg' ~ '^Pod Vlimit is named twice on this invoice', 'P9 a free ticket and a VIP one for one person are not put on one invoice');
+-- (566: the transfers from above that nobody confirmed hold their places on the website only; out of the way, so that one place left is one at the counter.)
+select pg_temp.check(pg_temp.ok(pg_temp.call('manager', format('select public.event_vip_order_dismiss(%L, %L, true)', o.id, 'ST561 never arrived'))), 'P9 a transfer that never arrived is dismissed')
+  from public.event_vip_orders o where o.event_id = pg_temp.fx('ev') and o.provider <> 'hitpay' and o.status in ('recorded', 'needs_review') and not o.is_test;
 select pg_temp.put('p_vips', pg_temp.vips()::text);
 select pg_temp.check(pg_temp.set_limit('owner', 'ev', pg_temp.vips() + 1) ->> 'err' is null and pg_temp.sell('staff', 'x', 'vip', jsonb_build_array(pg_temp.person('Pol Vlimit', 519), pg_temp.person('Pru Vlimit', 519)))->>'msg' ~ '^VIP is full' and pg_temp.listed('Pol Vlimit') = 1
     and pg_temp.g(pg_temp.guest('p_trio', 'Pol Vlimit')) = 'registered 1,2,3', 'P9 with one VIP place left, two of them are refused and keep their free tickets');

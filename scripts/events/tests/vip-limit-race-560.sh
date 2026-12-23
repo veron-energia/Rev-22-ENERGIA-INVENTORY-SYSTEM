@@ -59,7 +59,10 @@ create function vl560.paid(tag text, who text, req uuid default gen_random_uuid(
 create function vl560.n() returns text language sql security definer as $$ select c.on_list || '/' || c.paid || '/' || c.people || ' of ' || coalesce((select people_limit::text from public.event_vip_limits where event_id = vl560.x('ev')::uuid), '-')
   from public.event_vip_count(vl560.x('ev')::uuid) c $$;
 -- The limit set to the VIP people there are plus n.
+-- (The checkouts still open run out first: since 566 they hold their places on the website only, so that n places are n at
+-- the counter too.)
 create function vl560.room(n int) returns void language sql security definer as $$
+  update public.event_vip_orders set expires_at = now() where status = 'pending' and expires_at > now() and event_id = vl560.x('ev')::uuid;
   update public.event_vip_limits set people_limit = (select people from public.event_vip_count(vl560.x('ev')::uuid)) + n where event_id = vl560.x('ev')::uuid $$;
 do $$
 declare s text := upper(substr(md5(random()::text), 1, 6)); u uuid := gen_random_uuid(); st uuid; x uuid; n text; pm uuid[] := '{}'; v1 uuid; src uuid; e uuid; r jsonb;
@@ -163,8 +166,8 @@ check "$(q "select count(*) from public.event_vip_orders where event_id = vl560.
 # R3: 6 sales at the counter and 6 website checkouts for the last place
 q "select vl560.room(1)"; O=$(q "select count(*) from public.event_vip_orders"); G=$(q "select count(*) from public.event_guests where source = 'ticket'")
 start_race; for i in 1 2 3 4 5 6; do sell "R3 Guest $i" $((320 + i)); racer service_role "select vl560.checkout('r3-$i', 'W1$i')->>'status';"; done; finish
-check "$(q "select ((select count(*) from public.event_vip_orders) - $O) + ((select count(*) from public.event_guests where source = 'ticket') - $G)"), $(other_errors) errors; $(q "select people || ' of ' || (select people_limit from public.event_vip_limits where event_id = vl560.x('ev')::uuid) from public.event_vip_count(vl560.x('ev')::uuid)")" \
-  "1, 0 errors; 5 of 5" "R3 6 sales and 6 checkouts at once for the last place: 1 in all"
+check "$(q "select (select count(*) from public.event_guests where source = 'ticket') - $G || ' sold, ' || case when (select count(*) from public.event_vip_orders) - $O <= 1 then 'at most one checkout' else 'more than one checkout' end"), $(other_errors) errors; the guest list is at the limit: $(q "select on_list = (select people_limit from public.event_vip_limits where event_id = vl560.x('ev')::uuid) from public.event_vip_count(vl560.x('ev')::uuid)")" \
+  "1 sold, at most one checkout, 0 errors; the guest list is at the limit: t" "R3 6 sales and 6 checkouts at once for the last place: one sale, and at most one checkout beside it (566: until it is paid, a checkout keeps no place at the counter)"
 
 # R4: 4 payments whose checkout messages were lost, for the last place
 q "select vl560.room(1)"
@@ -174,10 +177,11 @@ check "$(q "select count(*) || ' ' || count(*) filter (where o.amount_paid_cents
   "4 4 3 1" "R4 every payment is on record with its amount, and the 3 say VIP is full"
 q "do \$\$ declare r record; begin perform vl560.login(); for r in select id from public.event_vip_orders where status = 'needs_review' and event_id = vl560.x('ev')::uuid loop perform public.event_vip_order_close_refunded(r.id, 'race tidied', true); end loop; end \$\$"
 
-# R5: the checkout that holds the last place is paid while 6 sales ask for it
+# R5: the checkout that holds the last place on the website is paid while 6 sales ask for it
 q "select vl560.room(1)"; q "select vl560.checkout('r5', 'W31')->>'status'" >/dev/null
 start_race; racer service_role "select vl560.paid('r5', 'W31')->>'status';"; for i in 1 2 3 4 5 6; do sell "R5 Guest $i" $((340 + i)); done; finish
-check "$(cat "$T"/out.* | grep -c '^invoiced$') invoiced, $(full_n) sales refused, $(other_errors) errors" "1 invoiced, 6 sales refused, 0 errors" "R5 whoever holds the last place and pays gets it, against 6 sales at the same moment"
+check "$(($(cat "$T"/out.* | grep -c '^invoiced$') + $(done_n) - 1)) has it, $(($(full_n) + $(cat "$T"/out.* | grep -c '^needs_review$'))) do not, $(other_errors) errors" "1 has it, 6 do not, 0 errors" "R5 paid while 6 sales ask for the last place: one of the seven has it, and a payment that came second is kept for a Manager (566; $(cat "$T"/out.* | grep -E '^(invoiced|needs_review)$'))"
+q "do \$\$ declare r record; begin perform vl560.login(); for r in select id from public.event_vip_orders where status = 'needs_review' and event_id = vl560.x('ev')::uuid loop perform public.event_vip_order_close_refunded(r.id, 'race tidied', true); end loop; end \$\$"
 
 # R6: one payment told of 5 times at once (and twice under one request id)
 q "select vl560.room(2)"; RID=$(q "select gen_random_uuid()"); PAID=$(q "select now()")
@@ -234,13 +238,14 @@ leaves r10leaves
 L=$(owner "select public.event_vip_limit_save(vl560.x('ev')::uuid, $((P - 1)))->>'limit'"); q "insert into vl560.gate values (10)"; finish
 check "lowered to $L; $(done_n) reopened, $(full_n) refused; $(q "select on_list || ' of ' || (select people_limit from public.event_vip_limits where event_id = vl560.x('ev')::uuid) from public.event_vip_count(vl560.x('ev')::uuid)"); its invoice $(q "select status from public.invoices where id = vl560.x('r10back')::uuid")" \
   "lowered to $((P - 1)); 0 reopened, 1 refused; $((P - 1)) of $((P - 1)); its invoice cancelled" "R10 an invoice reopened while another VIP leaves and the limit is lowered: refused, and never one more than the limit"
-# The same with a website checkout holding a place: the reopening does not take it.
+# The same with a website checkout holding a place: not paid yet, it does not keep the invoice from being reopened (566);
+# never one more than the limit all the same, and the payment that comes after waits for a Manager.
 q "select vl560.room(1)"; q "select vl560.checkout('r10', 'W33')->>'status'" >/dev/null; P=$(q "select people from public.event_vip_count(vl560.x('ev')::uuid)")
 rm -f "$T"/out.* "$T"/err.*; reopening r10back2 12
 leaves r10leaves2
 L=$(owner "select public.event_vip_limit_save(vl560.x('ev')::uuid, $((P - 1)))->>'limit'"); q "insert into vl560.gate values (12)"; finish
 check "lowered to $L; $(done_n) reopened, $(full_n) refused; paid: $(q "select vl560.paid('r10', 'W33')->>'status'"), $(q "select on_list || ' of ' || (select people_limit from public.event_vip_limits where event_id = vl560.x('ev')::uuid) from public.event_vip_count(vl560.x('ev')::uuid)")" \
-  "lowered to $((P - 1)); 0 reopened, 1 refused; paid: invoiced, $((P - 1)) of $((P - 1))" "R10 nor does it take the place of a guest who is paying on the website"
+  "lowered to $((P - 1)); 1 reopened, 0 refused; paid: needs_review, $((P - 1)) of $((P - 1))" "R10 with a guest still paying on the website it goes ahead of them, and their payment is kept for a Manager"
 
 # R11: all of it at random, 7 connections for some seconds, and the guest list looked at all the while
 q "select vl560.room(3)"

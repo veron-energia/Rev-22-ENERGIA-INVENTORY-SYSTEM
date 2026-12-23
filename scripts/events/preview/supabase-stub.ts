@@ -494,16 +494,19 @@ function membership(inv: Inv): { event_id: string; source: 'staff' | 'event_day'
 
 const staffNotes: Record<string, { note: string; version: number; updated_by_name: string | null }> = {};
 // 560: the VIP places, with the rules event_vip_places and event_vip_limit_save have. At the main event one website
-// payment waits for its invoice and one checkout is open; ?vip= picks its limit, three places above those taken if not given.
+// payment waits for its invoice, one transfer is to be confirmed and one checkout is open (566: those two hold their places
+// on the website only); at the class a payment and a transfer. ?vip= picks the main event's limit, three places above those taken if not given.
 const vipMode = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('vip');
 const vipLimits: Record<string, number | null> = {};
 const vipPlaces = (eventId: string) => {
   const main = eventId === 'ev-open-days';
   const on_list = guests.filter(g => g.event_id === eventId && g.source === 'ticket' && g.status === 'registered' && g.ticket_option_id !== STD).length;
-  const payments = main ? 1 : 0, checkouts = payments, people = on_list + payments + checkouts;
-  if (!(eventId in vipLimits)) vipLimits[eventId] = eventId === CLASS ? 10 : !main || vipMode === 'none' ? null : people + (vipMode === 'full' ? 0 : vipMode === 'over' ? -1 : 3);
+  const received = main || eventId === CLASS ? 1 : 0, transfers = received, checkouts = main ? 1 : 0;
+  const taken = on_list + received, people = taken + transfers + checkouts;
+  if (!(eventId in vipLimits)) vipLimits[eventId] = eventId === CLASS ? 10 : !main || vipMode === 'none' ? null : taken + (vipMode === 'full' ? 0 : vipMode === 'over' ? -1 : 3);
   const limit = vipLimits[eventId];
-  return { limit, people, on_list, payments, checkouts, left: limit === null ? null : Math.max(0, limit - people),
+  const room = (n: number) => (limit === null ? null : Math.max(0, limit - n));
+  return { limit, people, on_list, payments: received + transfers, checkouts, left: room(people), received, transfers, counter_left: room(taken), transfer_hours: 24,
     can_edit: role === 'owner' || role === 'manager' };
 };
 const rpcs: Record<string, (a: any) => unknown> = {
@@ -939,7 +942,7 @@ const rpcs: Record<string, (a: any) => unknown> = {
         unit_amount: 94, quantity: 2, amount_total: 104, amount_paid: 100, payer_name: 'Customer One', payer_email: 'customer1@tests.invalid',
         payer_phone: '+61 491 570 156', checkout_opened_at: null, expires_at: null, expired: false, paid_at: null, paid_on: D1, reference: 'PN 8841',
         review_reason: null, refusal: null, waiting_for_match: false, test_note: null, test_would: null, refunded_total: 0, refund_noted_at: null,
-        refund_covered: false, created_at: new Date().toISOString(),
+        refund_covered: false, created_at: new Date().toISOString(), vip_held_until: new Date(Date.now() + 86400e3).toISOString(), vip_hold_over: false, money_confirmed_at: null,
         people: [{ person_id: 'pp-c1', position: 1, name: 'Customer One', match: 'exact', customer_id: 'c-01', customer_name: 'Customer One', days: classDays, ticket: 'vip', amount: 94 },
                  { person_id: 'pp-c2', position: 2, name: 'Class Guest Friend', match: 'exact', customer_id: 'c-06', customer_name: 'Customer Six', days: [D1], ticket: 'standard', amount: 10 }] },
       { id: 'vo-c2', order_id: 'VIP-PREVIEW-ENTRY02', provider: 'hitpay', status: 'needs_review', is_test: false, livemode: true,
@@ -964,7 +967,8 @@ const rpcs: Record<string, (a: any) => unknown> = {
         unit_amount: 72, quantity: 1, amount_total: 72, amount_paid: 72, payer_name: 'Website Person', payer_email: 'webperson@tests.invalid',
         payer_phone: '+61 491 570 737', checkout_opened_at: null, expires_at: null, expired: false, paid_at: null, paid_on: D1, reference: 'PN 4455',
         review_reason: 'Person 1 on this order is still to be matched to a customer (Guests, To match)', refusal: null, waiting_for_match: false,
-        test_note: null, test_would: null, refunded_total: 0, refund_noted_at: null, refund_covered: false, created_at: new Date().toISOString(),
+        test_note: null, test_would: null, refunded_total: 0, refund_noted_at: null, refund_covered: false, created_at: new Date(Date.now() - 90000e3).toISOString(),
+        vip_held_until: new Date(Date.now() - 3600e3).toISOString(), vip_hold_over: true, money_confirmed_at: null,
         people: [{ person_id: 'pp-held', position: 1, name: 'Website Person', match: 'held', customer_id: null, customer_name: null, days: [D1] }] },
       { id: 'vo-2', order_id: 'VIP-20261020-PREV0002', provider: 'hitpay', status: 'recorded', is_test: false, livemode: true,
         unit_amount: 72, quantity: 2, amount_total: 144, amount_paid: 144, payer_name: 'Customer One', payer_email: 'customer1@tests.invalid',
@@ -1030,7 +1034,9 @@ const rpcs: Record<string, (a: any) => unknown> = {
     if (p_limit !== null && !(p_limit >= 1 && p_limit <= 10000)) refuse('The VIP limit is a whole number of people, from 1 to 10,000');
     const now = vipPlaces(p_event_id);
     if (p_limit !== null && p_limit !== now.limit && (p_limit < now.on_list || (p_limit < now.people && p_limit <= (now.limit ?? p_limit)))) {
-      refuse(`There are ${now.people} VIP people already (${now.on_list} on the guest list, and ${now.people - now.on_list} on website payments or checkouts), so the limit cannot be ${p_limit}`);
+      const unpaid = now.transfers + now.checkouts;
+      refuse(`There are ${now.people} VIP people already (${[`${now.on_list} on the guest list`, now.received && `${now.received} with a website payment received`,
+        unpaid && `${unpaid} on website orders with no confirmed payment`].filter(Boolean).join(', ')}), so the limit cannot be ${p_limit}`);
     }
     vipLimits[p_event_id] = p_limit;
     return vipPlaces(p_event_id);

@@ -1,7 +1,7 @@
 -- Undoes supabase/565_taken_off_waits_for_staff_and_a_link_tells_only_its_own.sql: its six functions are 564's again. No table,
 -- guest, order, invoice, payment or message changes: whoever waits under To match since then still waits there.
 -- In ONE transaction (it refuses otherwise). It waits for no table. The website that knows 'other_record' reads 564's answers too.
--- Undo this before undo-564.sql (that file refuses while this one is in).
+-- Undo this before undo-564.sql (that file refuses while this one is in), and after undo-566.sql (this one refuses while 566 is).
 set local lock_timeout = '240ms';
 do $undo$
 declare
@@ -18,6 +18,8 @@ begin
   if to_regprocedure('public.event_web_person_entry(uuid)') is null
      or pg_get_functiondef('public.event_web_person_view(uuid)'::regprocedure) not like '%other\_record%' then
     raise exception 'undo-565: 565 is not in. Nothing was changed.'; end if;
+  if to_regprocedure('public.event_vip_held(uuid,uuid)') is not null then
+    raise exception 'undo-565: 566 is in, and goes out first (undo-566.sql). Nothing was changed.'; end if;
   for i in 1 .. cardinality(c_now) by 2 loop
     if md5(pg_get_functiondef(to_regprocedure('public.' || c_now[i]))) is distinct from c_now[i + 1] then
       raise exception 'undo-565: public.% was changed after 565, so this would undo that too. Nothing was changed.', c_now[i]; end if;

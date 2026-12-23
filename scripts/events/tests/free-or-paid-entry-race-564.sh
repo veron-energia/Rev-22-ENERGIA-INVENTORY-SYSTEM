@@ -65,7 +65,10 @@ create function fp564.person(who text) returns uuid language sql stable security
 create function fp564.who(pat text) returns text language sql stable security definer as $$
   select coalesce(string_agg(g.name || ' ' || case when g.source = 'free' then 'free' when g.ticket_option_id::text = fp564.x('std') then 'Standard' when g.upgrade_of is not null then 'VIP by upgrade' else 'VIP' end, ', ' order by g.name, g.created_at), 'nobody')
     from public.event_guests g where g.event_id = fp564.x('ev')::uuid and g.status = 'registered' and g.name like pat $$;
+-- (The checkouts still open run out first: since 566 they hold their places on the website only, so that n places are n at
+-- the counter too.)
 create function fp564.room(n int) returns void language sql security definer as $$
+  update public.event_vip_orders set expires_at = now() where status = 'pending' and expires_at > now() and event_id = fp564.x('ev')::uuid;
   update public.event_vip_limits set people_limit = (select people from public.event_vip_count(fp564.x('ev')::uuid)) + n where event_id = fp564.x('ev')::uuid $$;
 -- What must never be: more VIP than the limit; one person twice on the list (a Standard ticket or an upgrade, and another
 -- entry beside it); someone on the list whose ticket is not paid; an order marked invoiced with somebody left out.
@@ -194,9 +197,9 @@ check "$(q "select coalesce(fp564.wrong(), 'nothing')") wrong, $(q "select count
 
 # P5 the last VIP place: S$84 online for people who paid the fee, S$94 online for people who have not, S$84 at the counter
 for i in 1 2 3; do q "select fp564.reg('Eva$i', $((40 + i))); select fp564.checkout('eva$i', '{}', array['Eva$i']); select fp564.paid('eva$i', '{}', array['Eva$i'], 1000); select fp564.reg('Fay$i', $((50 + i))); select fp564.reg('Gus$i', $((60 + i))); select fp564.checkout('gus$i', '{}', array['Gus$i']); select fp564.paid('gus$i', '{}', array['Gus$i'], 1000)" >/dev/null; done
-q "select fp564.room(1)" >/dev/null; P=$(q "select people from public.event_vip_count(fp564.x('ev')::uuid)")
+q "select fp564.room(1)" >/dev/null; P=$(q "select on_list from public.event_vip_count(fp564.x('ev')::uuid)")
 start_race; for i in 1 2 3; do web "checkout('eup$i', array['Eva$i'], '{}')"; web "checkout('fup$i', array['Fay$i'], '{}')"; racer authenticated "select 'counter ' || fp564.pay(fp564.sell('up', 'Gus$i Race', $((60 + i))));"; done; finish
-check "$(q "select people - $P || ' more VIP' from public.event_vip_count(fp564.x('ev')::uuid)"), $(errs 'VIP is full') other errors; $(q "select count(*) from public.event_guests where (name like 'Eva_ Race' or name like 'Gus_ Race') and status = 'registered'") of 6 with a place" "1 more VIP, 0 other errors; 6 of 6 with a place" "P5 the last VIP place asked for by nine at once: one gets it ($(says)), and everyone who paid the fee keeps their place"
+check "$(q "select on_list - $P || ' more VIP, ' || case when people - paid <= 1 then 'at most one checkout' else 'more than one checkout' end from public.event_vip_count(fp564.x('ev')::uuid)"), $(errs 'VIP is full') other errors; $(q "select count(*) from public.event_guests where (name like 'Eva_ Race' or name like 'Gus_ Race') and status = 'registered'") of 6 with a place" "1 more VIP, at most one checkout, 0 other errors; 6 of 6 with a place" "P5 the last VIP place asked for by nine at once: one is sold it, with at most one checkout beside it (566: until it is paid, a checkout keeps no place at the counter; $(says)), and everyone who paid the fee keeps their place"
 q "select fp564.room(100)" >/dev/null
 
 # P6 staff match someone to a customer as their payment arrives (at once, and each a little later than the other)

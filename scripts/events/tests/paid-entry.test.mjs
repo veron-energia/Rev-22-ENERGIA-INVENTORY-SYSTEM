@@ -120,7 +120,7 @@ function makeServer(role, { entry = ENTRY(), guests = people(), options = OPTION
       my_assigned_stores: () => [{ store_id: 'st-1', store_name: 'North Store', is_default: true }],
       event_guest_list: () => s.guests,
       event_entry: () => s.entry,
-      event_vip_places: () => ({ limit: 10, people: 10, on_list: 10, payments: 0, checkouts: 0, left: 0, can_edit: ['owner', 'manager'].includes(role) }),
+      event_vip_places: () => ({ limit: 10, people: 10, on_list: 10, payments: 0, checkouts: 0, left: 0, received: 0, transfers: 0, counter_left: 0, transfer_hours: 24, can_edit: ['owner', 'manager'].includes(role) }),
       event_save_guest: ({ p_guest: p }) => {
         const g = s.guests.find(x => x.guest_id === p.id);
         if (p.days) g.days = p.days.map(day => g.days.find(x => x.day === day) ?? { day, attended_at: null, check_in_code: null, checked_in_by_name: null });

@@ -120,8 +120,8 @@ function rpcData(name: string, a: any): any {
     case 'my_assigned_stores': return [{ store_id: 'st-van', store_name: 'Preview Van & Roadshow' }];
     case 'customer_search': return tables.customers;
     case 'event_ticket_options_for_sale': return optionsFor(a?.p_business_date ?? '2026-10-05').filter(o => o.kind !== 'upgrade' || !noAccess());
-    // 560: one VIP place left of ten; the preview does not refuse a save.
-    case 'event_vip_places': return { limit: 10, people: 9, on_list: 9, payments: 0, checkouts: 0, left: 1, can_edit: true };
+    // 560: two VIP places left of ten, and one person on the website with no confirmed payment yet (566); the preview does not refuse a save.
+    case 'event_vip_places': return { limit: 10, people: 9, on_list: 8, payments: 1, checkouts: 0, left: 1, received: 0, transfers: 1, counter_left: 2, transfer_hours: 24, can_edit: true };
     case 'event_standard_guests': {
       const q = String(a?.p_search ?? '').toLowerCase();
       const own = (g: any) => (g.customer_id === a?.p_customer_id ? 0 : 1);

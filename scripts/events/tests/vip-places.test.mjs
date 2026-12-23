@@ -9,6 +9,8 @@
 //     Owner or Manager has Change VIP limit (not an Admin, not Staff), and only
 //     where the server says the event can have one;
 //   * someone who comes on three days is one place;
+//   * a place is taken by who is on the guest list and by a website payment that has arrived; who has no confirmed payment yet on the
+//     website (a transfer to confirm, an open checkout) is told apart, and a sale here goes ahead of them (566);
 //   * a full event, and one with a payment too many, say so and what to do;
 //     check-in and free guests go on as before;
 //   * the limit is saved only by Save limit, only when it is a whole number the
@@ -76,9 +78,12 @@ const NO_ANSWER = () => { throw refusal('TypeError: Failed to fetch', ''); };
 
 /** `vip` is what the database holds; `ticket` guests come on all three days. */
 function makeServer(role, vip, { event: changes = {} } = {}) {
-  const people = () => vip.on_list + vip.payments + vip.checkouts;
-  const places = () => ({ limit: vip.limit, people: people(), on_list: vip.on_list, payments: vip.payments, checkouts: vip.checkouts,
-    left: vip.limit === null ? null : Math.max(0, vip.limit - people()), can_edit: ['owner', 'manager'].includes(role) && !vip.old_channel });
+  const people = () => vip.on_list + vip.received + vip.transfers + vip.checkouts;
+  const room = n => (vip.limit === null ? null : Math.max(0, vip.limit - n));
+  // As 566 answers; `before566`: as 560 did, when every website order held its places at the counter too.
+  const places = () => ({ limit: vip.limit, people: people(), on_list: vip.on_list, payments: vip.received + vip.transfers, checkouts: vip.checkouts,
+    left: room(people()), can_edit: ['owner', 'manager'].includes(role) && !vip.old_channel,
+    ...(vip.before566 ? {} : { received: vip.received, transfers: vip.transfers, counter_left: room(vip.on_list + vip.received), transfer_hours: 24 }) });
   const guest = (id, name, ticket) => ({
     guest_id: id, name, phone: null, customer_id: null, customer_name: null, source: ticket ? 'ticket' : 'free', status: 'registered',
     cancelled_reason: null, notes: null, registered_by: null, registered_by_name: null, ticket_option_id: ticket ? 'op-vip' : null,
@@ -108,7 +113,9 @@ function makeServer(role, vip, { event: changes = {} } = {}) {
         if (!['owner', 'manager'].includes(role)) throw refusal('Your role cannot do this.', '42501');
         if (n !== null && (n < 1 || n > 10000)) throw refusal('The VIP limit is a whole number of people, from 1 to 10,000');
         if (n !== null && n !== vip.limit && serverRefuses(n, places())) {
-          throw refusal(`There are ${people()} VIP people already (${vip.on_list} on the guest list, and ${people() - vip.on_list} on website payments or checkouts), so the limit cannot be ${n}`);
+          const unpaid = vip.transfers + vip.checkouts;
+          throw refusal(`There are ${people()} VIP people already (${[`${vip.on_list} on the guest list`, vip.received && `${vip.received} with a website payment received`,
+            unpaid && `${unpaid} on website orders with no confirmed payment`].filter(Boolean).join(', ')}), so the limit cannot be ${n}`);
         }
         vip.limit = n;
         return places();
@@ -141,7 +148,7 @@ const serverRefuses = (n, p) => n < p.on_list || (n < p.people && n <= (p.limit 
 
 let server;
 async function open(role, vip = {}, options = {}) {
-  server = globalThis.__server = makeServer(role, { limit: 10, on_list: 7, payments: 0, checkouts: 0, ...vip }, options);
+  server = globalThis.__server = makeServer(role, { limit: 10, on_list: 7, received: 0, transfers: 0, checkouts: 0, ...vip }, options);
   globalThis.__auth = { profile: { id: 'u-1', full_name: 'Test Person', role, is_active: true } };
   options.setup?.(server);
   await d.mount(React.createElement(EventsPage));
@@ -194,10 +201,39 @@ test('someone who comes on all three days is one place, not three', async () => 
   assert.equal(model.fmtDayList(['2027-01-02', '2027-01-03', '2027-01-04']), 'Sat 2 Jan, Sun 3 Jan & Mon 4 Jan 2027');
 });
 
-test('website payments and open checkouts are told apart from the guest list', async () => {
-  await open('manager', { on_list: 5, payments: 1, checkouts: 2 });
+test('a website payment that has arrived takes a place; who has no confirmed payment yet is told apart, and a sale here goes first', async () => {
+  await open('staff', { on_list: 5, received: 1, transfers: 1, checkouts: 2 });
+  assert.equal(chip().textContent, 'VIP places: 6 of 10 taken · 4 left');
+  assert.match(line().textContent, /5 on the guest list, 1 with a website payment received\./);
+  assert.equal(line().querySelector('[data-vip-unpaid]').textContent, 'On the website 3 more people have no confirmed payment yet: 1 by a transfer to confirm, 2 in a checkout open now. '
+    + 'Their places are held on the website only: a VIP sold here goes ahead of them.');
+  await open('staff', { transfers: 1 });
+  assert.equal(chip().textContent, 'VIP places: 7 of 10 taken · 3 left');
+  assert.ok(!line().textContent.includes('on the guest list'), 'the guest list alone has the places taken: it is not said twice');
+  assert.equal(line().querySelector('[data-vip-unpaid]').textContent, 'On the website 1 more person has no confirmed payment yet: 1 by a transfer to confirm. '
+    + 'Their place is held on the website only: a VIP sold here goes ahead of them.');
+  // Nobody is paying: nothing about the website.
+  await open('staff', { received: 1 });
+  none(line().querySelector('[data-vip-unpaid]'));
+  assert.ok(!line().textContent.includes('On the website'));
+});
+
+test('more people paying on the website than there are places: this page still has the places nobody has paid for', async () => {
+  await open('staff', { on_list: 8, transfers: 1, checkouts: 2 });
   assert.equal(chip().textContent, 'VIP places: 8 of 10 taken · 2 left');
-  assert.match(line().textContent, /5 on the guest list, 1 with a website payment waiting, 2 paying on the website now\./);
+  assert.equal(chip().className, 'events-chip');
+});
+
+test('a database without 566: every website order holds its places here too, as before', async () => {
+  await open('owner', { on_list: 5, received: 1, checkouts: 2, before566: true });
+  assert.equal(chip().textContent, 'VIP places: 8 of 10 taken · 2 left');
+  assert.match(line().textContent, /5 on the guest list, 3 with a website payment or checkout\./);
+  none(line().querySelector('[data-vip-unpaid]'));
+  await openLimit();
+  assert.match(modal().textContent, /and so do website payments waiting for their invoices and website checkouts open now\./);
+  assert.ok(!/hours|70 minutes/.test(modal().textContent));
+  await ticket({ on_list: 5, received: 1, checkouts: 2, before566: true }, 2);
+  assert.equal(hint().textContent, 'VIP places: 2 of 10 left.');
 });
 
 test('without a limit only an Owner or Manager is shown anything: the count, and Set VIP limit', async () => {
@@ -226,16 +262,22 @@ test('a full event says so and what can be done, and free guests are still added
   await d.click([...modal().querySelectorAll('.modal-footer button')].pop());
   assert.equal(server.count('event_save_guest'), 1, 'the free guest is saved as before');
 
-  await open('owner', { on_list: 9, checkouts: 1 });
-  assert.match(line().textContent, /until a VIP is cancelled, a website checkout runs out unpaid \(70 minutes\) or you raise the limit\./);
+  // A checkout open on the website, or a transfer nobody has confirmed, keeps nobody here from the last place; and once it is sold, they are told.
+  await open('owner', { on_list: 9, transfers: 1 });
+  assert.equal(chip().textContent, 'VIP places: 9 of 10 taken · 1 left');
+  await open('owner', { on_list: 10, checkouts: 1 });
+  assert.equal(chip().textContent, 'VIP places: 10 of 10 taken · full');
+  assert.match(line().textContent, /until a VIP is cancelled or you raise the limit\. Free guests can still be added\./);
+  assert.equal(line().querySelector('[data-vip-unpaid]').textContent, 'On the website 1 more person has no confirmed payment yet: 1 in a checkout open now. '
+    + 'VIP is full for them too: if they pay now, their order waits on Website orders for a refund or more room.');
 });
 
 test('a payment too many is shown as over the limit, with who can put it right', async () => {
-  await open('manager', { on_list: 10, payments: 1 });
+  await open('manager', { on_list: 10, received: 1 });
   assert.equal(chip().textContent, 'VIP places: 11 of 10 taken · 1 over the limit');
   assert.ok(chip().classList.contains('events-chip-over'));
   assert.match(line().textContent, /On Website orders, refund one and close its order, or make room: cancel a VIP or raise the limit\./);
-  await open('staff', { on_list: 10, payments: 1 });
+  await open('staff', { on_list: 10, received: 1 });
   assert.match(line().textContent, /An Owner or Manager refunds one or makes room\./);
 });
 
@@ -276,22 +318,31 @@ test('Enter saves too, and a first limit can be set', async () => {
 });
 
 test('a limit the server would not take is never sent, and the reason is shown', async () => {
-  await open('owner', { on_list: 6, payments: 1, checkouts: 1 });
+  await open('owner', { on_list: 6, received: 1, checkouts: 1 });
   await openLimit();
+  assert.match(modal().querySelector('[data-vip-now]').textContent, /^VIP places: 7 of 10 taken · 3 left6 on the guest list, 1 with a website payment receivedOn the website 1 more person has no confirmed payment yet: 1 in a checkout open now$/);
+  assert.match(document.getElementById('vip-limit-rule').textContent, /and so do website payments that have arrived and wait for their invoices\. Free guests do not\. On the website, a checkout holds its place for 70 minutes, and a transfer nobody confirms for 24 hours; a VIP sold here goes ahead of them\.$/);
   const whole = /The VIP limit is a whole number of people, from 1 to 10,000\./;
   for (const [typed, why] of [['', /Enter the most VIP people the event takes, or choose No limit\./], ['0', whole], ['-3', whole], ['7.5', whole],
     ['ten', whole], ['1e2', whole], ['10001', whole], ['10', /The VIP limit is 10 already\./],
-    ['7', /There are 8 VIP people already \(6 on the guest list, 1 with a website payment waiting, 1 paying on the website now\), so the limit cannot be 7\. The lowest it can be now is 8\./]]) {
+    ['7', /There are 8 VIP people already \(6 on the guest list, 1 with a website payment received, 1 on website orders with no confirmed payment\), so the limit cannot be 7\. The lowest it can be now is 8\./]]) {
     await d.setValue(box(), typed);
     await save();
     assert.match(alertIn(modal()), why, `typed "${typed}"`);
   }
   assert.deepEqual(limitSaves(), []);
   await d.setValue(box(), ' 8 ');
-  assert.equal(modal().querySelector('[data-vip-after]').textContent, 'Full once saved');
+  assert.equal(modal().querySelector('[data-vip-after]').textContent, '1 left once saved');
   await save();
   assert.deepEqual(limitSaves(), [{ p_event_id: 'ev-1', p_limit: 8 }]);
-  assert.equal(chip().textContent, 'VIP places: 8 of 8 taken · full');
+  assert.equal(chip().textContent, 'VIP places: 7 of 8 taken · 1 left');
+  // As many as are taken, and nobody paying on the website: full.
+  server.vip.checkouts = 0;
+  await openLimit();
+  await d.setValue(box(), '7');
+  assert.equal(modal().querySelector('[data-vip-after]').textContent, 'Full once saved');
+  await save();
+  assert.equal(chip().textContent, 'VIP places: 7 of 7 taken · full');
 });
 
 test('No limit takes the limit off', async () => {
@@ -308,12 +359,12 @@ test('No limit takes the limit off', async () => {
 
 test('the page allows exactly the limits event_vip_limit_save allows', () => {
   const str = n => String(n);
-  for (const limit of [null, 1, 2, 3, 4, 5, 6]) for (let on_list = 0; on_list <= 5; on_list++) for (let web = 0; web <= 3; web++) {
-    const p = model.normalizeVipPlaces({ limit, on_list, payments: web, checkouts: 0, people: on_list + web, can_edit: true });
+  for (const limit of [null, 1, 2, 3, 4, 5, 6]) for (let on_list = 0; on_list <= 5; on_list++) for (let web = 0; web <= 3; web++) for (let received = 0; received <= web; received++) {
+    const p = model.normalizeVipPlaces({ limit, on_list, received, transfers: web - received, checkouts: 0, people: on_list + web, transfer_hours: 24, can_edit: true });
     for (let n = 1; n <= 10; n++) {
       if (n === limit) continue;
-      assert.equal(model.vipLimitProblem(str(n), p) !== null, serverRefuses(n, p), `limit ${limit}, ${on_list} + ${web}, to ${n}`);
-      assert.equal(n < model.vipLimitLowest(p), serverRefuses(n, p), `lowest: limit ${limit}, ${on_list} + ${web}, to ${n}`);
+      assert.equal(model.vipLimitProblem(str(n), p) !== null, serverRefuses(n, p), `limit ${limit}, ${on_list} + ${web} (${received} received), to ${n}`);
+      assert.equal(n < model.vipLimitLowest(p), serverRefuses(n, p), `lowest: limit ${limit}, ${on_list} + ${web} (${received} received), to ${n}`);
     }
   }
 });
@@ -441,7 +492,7 @@ test('check-in is as before on a full event, and sends nothing about VIP places'
 
 test('Website orders: a full event\'s reason is shown, and closing an order frees its places on screen', async () => {
   const WHY = 'VIP is full (the event\'s VIP limit), so no invoice was made. Refund the payment and close this order as refunded, or free a VIP place, or an Owner or Manager raises the limit, and then create the invoices';
-  await open('owner', { on_list: 10, payments: 1 }, { setup: s => {
+  await open('owner', { on_list: 10, received: 1 }, { setup: s => {
     const order = { id: 'vo-1', order_id: 'VIP-TEST-0001', provider: 'hitpay', status: 'recorded', is_test: false, livemode: true, unit_amount: 94,
       quantity: 1, amount_total: 94, amount_paid: 94, payer_name: 'Test Payer', paid_at: `${TODAY}T03:00:00Z`, created_at: `${TODAY}T03:00:00Z`,
       hitpay_payment_id: 'test-payment', people: [{ person_id: 'p-1', position: 1, name: 'Test Payer', match: 'exact', days: DAYS }] };
@@ -449,7 +500,7 @@ test('Website orders: a full event\'s reason is shown, and closing an order free
       web_orders_list: () => ({ channel: null, can_switch: false, orders: [] }),
       event_vip_orders_list: () => ({ settings: { mode: 'live', code: 'TEST-CLASS', store_name: 'North Store', hitpay_method_name: 'HitPay' }, can_close: true, orders: [order] }),
       event_vip_order_invoice: () => { Object.assign(order, { status: 'needs_review', review_reason: WHY }); return { status: 'needs_review', review_reason: WHY, invoice_nos: [] }; },
-      event_vip_order_close_refunded: () => { Object.assign(order, { status: 'dismissed', review_reason: 'Refunded outside the app: test' }); s.vip.payments = 0; return { ok: true }; },
+      event_vip_order_close_refunded: () => { Object.assign(order, { status: 'dismissed', review_reason: 'Refunded outside the app: test' }); s.vip.received = 0; return { ok: true }; },
     });
   } });
   await tab('Website orders');
@@ -463,10 +514,39 @@ test('Website orders: a full event\'s reason is shown, and closing an order free
   assert.equal(chip().textContent, 'VIP places: 10 of 10 taken · full');
 });
 
+test('Website orders: a transfer says until when it holds its VIP places, that this is over, or that its money is confirmed', async () => {
+  const stamp = h => new Date(Date.parse(`${TODAY}T04:00:00Z`) + h * 3600e3).toISOString();
+  const base = { provider: 'paynow', status: 'recorded', is_test: false, livemode: true, unit_amount: 94, quantity: 1, amount_total: 94, amount_paid: 94,
+    payer_name: 'Test Payer', paid_on: TODAY, created_at: stamp(0) };
+  const person = (n, more = {}) => ({ person_id: `p-${n}`, position: 1, name: `Test Person ${n}`, match: 'exact', days: DAYS, ticket: 'vip', amount: 94, ...more });
+  const orders = [
+    { ...base, id: 'o-1', order_id: 'VIP-TEST-HELD', vip_held_until: stamp(24), vip_hold_over: false, money_confirmed_at: null, people: [person(1)] },
+    { ...base, id: 'o-2', order_id: 'VIP-TEST-OVER', vip_held_until: stamp(-1), vip_hold_over: true, money_confirmed_at: null, quantity: 3,
+      people: [person(2), person(3, { ticket: 'upgrade', amount: 84 }), person(4, { ticket: 'standard', amount: 10 })] },
+    { ...base, id: 'o-3', order_id: 'VIP-TEST-CONFIRMED', status: 'needs_review', review_reason: 'VIP is full (test)', vip_held_until: null, vip_hold_over: null, money_confirmed_at: stamp(1), people: [person(5)] },
+    { ...base, id: 'o-4', order_id: 'VIP-TEST-HITPAY', provider: 'hitpay', paid_at: stamp(0), vip_held_until: null, vip_hold_over: null, money_confirmed_at: null, people: [person(6)] },
+    { ...base, id: 'o-5', order_id: 'VIP-TEST-INVOICED', status: 'invoiced', vip_held_until: null, vip_hold_over: null, money_confirmed_at: stamp(1), people: [person(7)] },
+    { ...base, id: 'o-6', order_id: 'VIP-TEST-BEFORE-566', people: [person(8)] },
+  ];
+  await open('manager', { transfers: 1 }, { setup: s => Object.assign(s.handlers, {
+    web_orders_list: () => ({ channel: null, can_switch: false, orders: [] }),
+    event_vip_orders_list: () => ({ settings: { mode: 'live', code: 'TEST-CLASS', store_name: 'North Store', hitpay_method_name: 'HitPay' }, can_close: true, orders }),
+  }) });
+  await tab('Website orders');
+  const said = Object.fromEntries([...document.querySelectorAll('[data-vip-order]')].map(r => [r.dataset.vipOrder, r.querySelector('[data-vip-hold]')?.textContent ?? null]));
+  assert.deepEqual(said, {
+    'VIP-TEST-HELD': `Its VIP place is held on the website until ${model.fmtDateTime(stamp(24))}. Confirm the money before then.`,
+    'VIP-TEST-OVER': `Its 2 VIP places are no longer held (since ${model.fmtDateTime(stamp(-1))}). Confirmed now, the order gets them only if they are still free.`,
+    'VIP-TEST-CONFIRMED': `Money confirmed on ${model.fmtDateTime(stamp(1))}.`,
+    'VIP-TEST-HITPAY': null, 'VIP-TEST-INVOICED': null, 'VIP-TEST-BEFORE-566': null,
+  });
+  assert.match(model.fmtDateTime(stamp(24)), /12:00 ?pm|12:00/, 'by the clock in Singapore');
+});
+
 // ── the invoice form ───────────────────────────────────────────────────────
 const hint = () => document.querySelector('[data-ticket-vip-places]');
 async function ticket(vip, adding, readAgain = null, setup) {
-  server = globalThis.__server = makeServer('staff', { limit: 10, on_list: 7, payments: 0, checkouts: 0, ...vip });
+  server = globalThis.__server = makeServer('staff', { limit: 10, on_list: 7, received: 0, transfers: 0, checkouts: 0, ...vip });
   setup?.(server);
   await d.mount(React.createElement(TicketVipPlaces, { eventId: 'ev-1', adding, readAgain }));
 }
@@ -482,6 +562,17 @@ test('the invoice form says how many VIP places are left, and warns before a sal
   assert.ok(hint().classList.contains('alert-warning'));
   await ticket({ on_list: 10 }, 0);
   assert.equal(hint().textContent, 'VIP places: 0 of 10 left.', 'correcting an invoice whose people have their places is no warning');
+});
+
+test('the invoice form: who has no confirmed payment yet on the website stops no sale, and staff are told that it goes ahead of them', async () => {
+  await ticket({ on_list: 8, transfers: 1, checkouts: 1 }, 2);
+  assert.equal(hint().textContent, 'VIP places: 2 of 10 left. On the website 2 people have no confirmed VIP payment yet (1 by a transfer to confirm, 1 in a checkout open now): this sale goes ahead of them.');
+  assert.ok(!hint().classList.contains('alert'));
+  await ticket({ on_list: 8, checkouts: 1 }, 0);
+  assert.equal(hint().textContent, 'VIP places: 2 of 10 left.', 'nobody is added: nobody is passed');
+  // A payment that has arrived does take a place.
+  await ticket({ on_list: 8, received: 2 }, 1);
+  assert.match(hint().textContent, /^VIP is full: all 10 places are taken\./);
 });
 
 test('the invoice form says nothing without a limit, without 560, or when the read fails', async () => {

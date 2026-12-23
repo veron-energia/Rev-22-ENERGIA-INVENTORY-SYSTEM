@@ -966,53 +966,75 @@ export function vipLink(siteUrl: string | null | undefined, token: string | null
  * and the most it takes. A person is one place whatever days they come on;
  * free guests take none. It is the staff's own count: the website is told only
  * that VIP is off sale.
+ *
+ * 566 (the owner, 22 Dec 2026): a place is taken by who is on the guest list and by a website payment whose money has
+ * arrived. A website order nobody has paid yet holds its place on the website only: a sale here goes ahead of it.
  */
 export interface VipPlaces {
   /** The most VIP people, or null for no limit. */
   limit: number | null;
-  /** Everyone holding a place: the three below together. */
-  people: number;
   /** On the guest list with a ticket, paid or not. */
   on_list: number;
-  /** With a website payment waiting for its invoice. */
-  payments: number;
+  /** With a website payment that has arrived and waits for its invoice: by HitPay, or a transfer staff have confirmed. */
+  received: number;
+  /** With a transfer reported on the website that nobody has confirmed, within the time it holds its place. */
+  transfers: number;
   /** In a website checkout that is open now. */
   checkouts: number;
-  /** Places left, or null without a limit. */
+  /** Everyone holding a place, on the website too: the four above together. */
+  people: number;
+  /** The places taken here: the guest list and the payments received. */
+  taken: number;
+  /** Places left to sell here, or null without a limit. */
   left: number | null;
+  /** How many hours a transfer nobody confirms holds its place. Null in a database without 566: every website order holds
+   *  its place here too, and is in `received`. */
+  transfer_hours: number | null;
   /** The server lets this person change the limit: an Owner or Manager. */
   can_edit: boolean;
 }
 export function normalizeVipPlaces(v: any): VipPlaces | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const limit = numOrNull(v.limit);
-  const people = num(v.people);
+  const people = num(v.people), on_list = num(v.on_list);
+  const before566 = v.received === undefined;
+  const received = before566 ? people - on_list : num(v.received);
+  const taken = on_list + received;
   return {
-    limit, people, on_list: num(v.on_list), payments: num(v.payments), checkouts: num(v.checkouts),
-    left: limit === null ? null : Math.max(0, limit - people), can_edit: !!v.can_edit,
+    limit, on_list, received, transfers: before566 ? 0 : num(v.transfers), checkouts: before566 ? 0 : num(v.checkouts), people, taken,
+    left: limit === null ? null : Math.max(0, limit - taken), transfer_hours: before566 ? null : numOrNull(v.transfer_hours), can_edit: !!v.can_edit,
   };
 }
 
 const vipPeople = (n: number) => `${n} VIP ${n === 1 ? 'person' : 'people'}`;
 /** "VIP places: 7 of 10 taken · 3 left" */
 export function vipPlacesText(p: VipPlaces): string {
-  if (p.limit === null) return `VIP places: no limit · ${vipPeople(p.people)}`;
-  const over = p.people - p.limit;
-  return `VIP places: ${p.people} of ${p.limit} taken · ${over > 0 ? `${over} over the limit` : over === 0 ? 'full' : `${p.left} left`}`;
+  if (p.limit === null) return `VIP places: no limit · ${vipPeople(p.taken)}`;
+  const over = p.taken - p.limit;
+  return `VIP places: ${p.taken} of ${p.limit} taken · ${over > 0 ? `${over} over the limit` : over === 0 ? 'full' : `${p.left} left`}`;
 }
-/** Who holds the places, once the website holds any: "7 on the guest list, 1 with a website payment waiting". */
+/** Who has the places taken, once a website payment has any: "7 on the guest list, 1 with a website payment received". */
 export function vipPlacesHeldText(p: VipPlaces): string | null {
-  if (!p.payments && !p.checkouts) return null;
-  return [`${p.on_list} on the guest list`, p.payments ? `${p.payments} with a website payment waiting` : '',
-    p.checkouts ? `${p.checkouts} paying on the website now` : ''].filter(Boolean).join(', ');
+  if (!p.received) return null;
+  return `${p.on_list} on the guest list, ${p.received} with a website payment ${p.transfer_hours === null ? 'or checkout' : 'received'}`;
+}
+/** How they mean to pay: "1 by a transfer to confirm, 1 in a checkout open now". */
+export const vipPlacesUnpaidHow = (p: VipPlaces): string =>
+  [p.transfers ? `${p.transfers} by a transfer to confirm` : '', p.checkouts ? `${p.checkouts} in a checkout open now` : ''].filter(Boolean).join(', ');
+/** 566: who holds a place on the website only: "2 more people have no confirmed payment yet: 1 by a transfer to confirm,
+ *  1 in a checkout open now". (Not "have not paid": a transfer may have arrived, and nobody has looked.) */
+export function vipPlacesUnpaidText(p: VipPlaces): string | null {
+  const n = p.people - p.taken;
+  if (n <= 0) return null;
+  return `${n === 1 ? '1 more person has' : `${n} more people have`} no confirmed payment yet: ${vipPlacesUnpaidHow(p)}`;
 }
 
 export const VIP_LIMIT_MAX = 10000;
 /**
  * The lowest VIP limit that can be saved now, as event_vip_limit_save has it:
  * not below the people on the guest list, nor lowered below everyone who holds
- * a place. With more payments waiting than places, the limit may be raised
- * part of the way towards them.
+ * a place, on the website too. With more payments and checkouts than places,
+ * the limit may be raised part of the way towards them.
  */
 export const vipLimitLowest = (p: VipPlaces): number =>
   Math.max(1, p.on_list, p.limit !== null && p.people > p.limit ? p.limit + 1 : p.people);
@@ -1025,7 +1047,8 @@ export function vipLimitProblem(typed: string, p: VipPlaces): string | null {
   if (n === p.limit) return `The VIP limit is ${n} already.`;
   const lowest = vipLimitLowest(p);
   if (n < lowest) {
-    const held = vipPlacesHeldText(p);
+    const unpaid = p.people - p.taken;
+    const held = [vipPlacesHeldText(p) ?? (unpaid ? `${p.on_list} on the guest list` : ''), unpaid ? `${unpaid} on website orders with no confirmed payment` : ''].filter(Boolean).join(', ');
     return `There ${p.people === 1 ? 'is' : 'are'} ${vipPeople(p.people)} already${held ? ` (${held})` : ''}, so the limit cannot be ${n}. `
       + `The lowest it can be now is ${lowest}.`;
   }
@@ -1314,6 +1337,9 @@ export interface VipOrder {
   reference: string | null; hitpay_payment_request_id: string | null; hitpay_payment_id: string | null;
   review_reason: string | null; refusal: string | null; waiting_for_match: boolean; test_note: string | null; test_would: string | null;
   refunded_total: number; refund_noted_at: string | null; refund_covered: boolean; created_at: string | null;
+  /** 566: at an event with a VIP limit, until when a transfer nobody has confirmed holds its VIP places on the website,
+   *  and whether that time is over; and when staff confirmed that a transfer's money arrived. */
+  vip_held_until: string | null; vip_hold_over: boolean; money_confirmed_at: string | null;
   people: VipOrderPerson[];
 }
 export interface VipOrderList {
@@ -1343,6 +1369,7 @@ export function normalizeVipOrderList(v: any): VipOrderList {
       review_reason: str(o?.review_reason), refusal: str(o?.refusal), waiting_for_match: bool(o?.waiting_for_match),
       test_note: str(o?.test_note), test_would: str(o?.test_would), refunded_total: num(o?.refunded_total),
       refund_noted_at: str(o?.refund_noted_at), refund_covered: bool(o?.refund_covered), created_at: str(o?.created_at),
+      vip_held_until: str(o?.vip_held_until), vip_hold_over: bool(o?.vip_hold_over), money_confirmed_at: str(o?.money_confirmed_at),
       people: arr(o?.people).map(p => ({
         person_id: String(p?.person_id ?? ''), position: num(p?.position), name: String(p?.name ?? ''), phone: str(p?.phone),
         email: str(p?.email), match: str(p?.match), hold_reason: str(p?.hold_reason), customer_id: str(p?.customer_id),
@@ -1371,6 +1398,18 @@ export const vipOrderClosedRefunded = (o: Pick<VipOrder, 'status' | 'review_reas
 /** Waiting for its invoices: a Manager confirms the money arrived (a transfer), or creates them after a look. */
 export const vipOrderCanInvoice = (o: Pick<VipOrder, 'status' | 'is_test'>) =>
   !o.is_test && (o.status === 'recorded' || o.status === 'needs_review');
+/** 566: what a waiting transfer's row says about its VIP places: until when it holds them, that this time is over, or that
+ *  its money is confirmed (then they run out no more). */
+export function vipOrderHoldText(o: Pick<VipOrder, 'status' | 'is_test' | 'people' | 'vip_held_until' | 'vip_hold_over' | 'money_confirmed_at'>): string | null {
+  if (!vipOrderCanInvoice(o)) return null;
+  if (o.money_confirmed_at) return `Money confirmed on ${fmtDateTime(o.money_confirmed_at)}.`;
+  if (!o.vip_held_until) return null;
+  const n = o.people.filter(p => p.ticket !== 'standard').length;
+  const [places, are, them] = n > 1 ? [`${n} VIP places`, 'are', 'them only if they are'] : ['VIP place', 'is', 'it only if it is'];
+  return o.vip_hold_over
+    ? `Its ${places} ${are} no longer held (since ${fmtDateTime(o.vip_held_until)}). Confirmed now, the order gets ${them} still free.`
+    : `Its ${places} ${are} held on the website until ${fmtDateTime(o.vip_held_until)}. Confirm the money before then.`;
+}
 /** A transfer or a test is set aside with a reason; a HitPay payment took money and never is. */
 export const vipOrderCanDismiss = (o: Pick<VipOrder, 'status' | 'is_test' | 'provider'>) =>
   (o.provider !== 'hitpay' || o.is_test) && ['recorded', 'needs_review', 'test'].includes(o.status);

@@ -54,7 +54,10 @@ create function st561.checkout(tag text, who text) returns jsonb language sql as
   select st561.web('vip_checkout', jsonb_build_object('order', jsonb_build_object('order_id', st561.bid('VIP', tag), 'upgrade_tokens', jsonb_build_array(st561.x('t:' || who)),
     'payer', jsonb_build_object('name', 'Payer', 'email', 'st561r@example.com', 'phone', null), 'livemode', true, 'checkout_opened_at', now()))) $$;
 create function st561.n() returns text language sql security definer as $$ select c.on_list || '/' || c.people || ' of ' || (select people_limit from public.event_vip_limits where event_id = st561.x('ev')::uuid) from public.event_vip_count(st561.x('ev')::uuid) c $$;
+-- (The checkouts still open run out first: since 566 they hold their places on the website only, so that n places are n at
+-- the counter too.)
 create function st561.room(n int) returns void language sql security definer as $$
+  update public.event_vip_orders set expires_at = now() where status = 'pending' and expires_at > now() and event_id = st561.x('ev')::uuid;
   update public.event_vip_limits set people_limit = (select people from public.event_vip_count(st561.x('ev')::uuid)) + n where event_id = st561.x('ev')::uuid $$;
 -- Whether a VIP guest's ticket is the full S$94 one (an upgraded guest's record says VIP too; their invoice line says how).
 create function st561.full(gid uuid) returns boolean language sql security definer as $$
@@ -164,9 +167,9 @@ check "$(left)" "$((${L%/*} + 1))/$((${L#*/} + 1))" "R3 and the refused ones lea
 
 # R4 the last VIP place: upgrades, full-price VIP and website checkouts
 for i in 1 2 3 4; do q "select st561.have('r4$i', 'std', 'R4 Std $i', $((40 + i)))" >/dev/null; q "select st561.reg('W4$i', $((50 + i)))" >/dev/null; done
-q "select st561.room(1)"; P=$(q "select people from public.event_vip_count(st561.x('ev')::uuid)")
+q "select st561.room(1)"; P=$(q "select on_list from public.event_vip_count(st561.x('ev')::uuid)")
 start_race; for i in 1 2 3 4; do sell up "R4 Std $i" $((40 + i)); sell vip "R4 Vip $i" $((60 + i)); racer service_role "select st561.checkout('r4-$i', 'W4$i')->>'status';"; done; finish
-check "$(q "select people - $P || ' more VIP, ' || (select people_limit from public.event_vip_limits where event_id = st561.x('ev')::uuid) - people || ' left' from public.event_vip_count(st561.x('ev')::uuid)"), $(else_ 'VIP is full') other errors" "1 more VIP, 0 left, 0 other errors" "R4 4 upgrades, 4 VIP sales and 4 website checkouts at once for the last place: one in all"
+check "$(q "select on_list - $P || ' more VIP, ' || (select people_limit from public.event_vip_limits where event_id = st561.x('ev')::uuid) - paid || ' left, ' || case when people - paid <= 1 then 'at most one checkout' else 'more than one checkout' end from public.event_vip_count(st561.x('ev')::uuid)"), $(else_ 'VIP is full') other errors" "1 more VIP, 0 left, at most one checkout, 0 other errors" "R4 4 upgrades, 4 VIP sales and 4 website checkouts at once for the last place: one sold, and at most one checkout beside it (566: until it is paid, a checkout keeps no place at the counter)"
 check "$(q "select count(*) from public.event_guests g where g.name like 'R4 Std %' and g.status = 'registered'")" "4" "R4 and whoever was not upgraded keeps their Standard place"
 
 # R5 a person signs up free on the website while the counter sells them a ticket (the sign-up at once, then a little later)
@@ -219,6 +222,7 @@ done
 
 # R9 all of it at random for 12 people, 5 connections, and the guest list looked at all the while
 q "select st561.room(4)"
+q "analyze public.event_guests, public.invoices, public.invoice_items"  # or a look takes long, by luck: 25 looks in one run, 120 in another
 WATCH="do \$\$ declare w text; n int := 0; begin while not exists (select 1 from st561.gate where gate.n = 9) loop w := coalesce(w, st561.wrong()); n := n + 1; perform pg_sleep(0.01); end loop;
   insert into st561.fx values ('r9wrong', coalesce(w, 'nothing')), ('r9looks', n::text); end \$\$"
 rm -f "$T"/out.* "$T"/err.*; psql -X -q -v ON_ERROR_STOP=1 -c "$WATCH" & WP=$!; PIDS=''
