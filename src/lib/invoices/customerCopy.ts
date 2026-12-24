@@ -101,6 +101,23 @@ export function exchangeCopyLabels(ex: { found?: boolean; original_invoice_no?: 
 }
 
 /**
+ * 568: the discount rows of every copy, under the subtotal. An invoice has one.
+ * An exchange invoice's discount is the exchange credit and any manual discount
+ * given on the exchange: that one has a row of its own, with its amount only (a
+ * discount's reason is internal). `minus` as in copyMoneyRows.
+ */
+export function copyDiscountRows(
+  ex: { found?: boolean; original_invoice_no?: string | null } | null | undefined,
+  inv: { discount_total?: unknown; manual_discount?: unknown }, minus = '−',
+): CopyRow[] {
+  const total = cents(inv.discount_total);
+  const manual = ex?.found ? Math.min(Math.max(cents(inv.manual_discount), 0), total) : 0;
+  const rows: CopyRow[] = [[exchangeCopyLabels(ex).discountLabel, `${minus}${sgd(total - manual)}`]];
+  if (manual > 0) rows.push(['Discount', `${minus}${sgd(manual)}`]);
+  return rows;
+}
+
+/**
  * CREATE-18: text for any place in the printed copy's HTML, attributes
  * included: &, <, >, " and ' are all escaped, so a value such as a logo's
  * address cannot end the attribute it sits in.

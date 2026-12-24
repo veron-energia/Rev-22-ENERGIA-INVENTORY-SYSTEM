@@ -14,10 +14,15 @@
 //   * Every payment row with an amount has a method: a row left on
 //     "— Method —" was counted as received but never sent, so the server
 //     recorded that money as still owed.
-//   * 424 (the Owner, 9 Oct 2026, Q17): a returned item counts for the lower
-//     of today's price and what the customer paid for it, and a free item
-//     gives none. The server works it out (exchange_credit_preview); the page
-//     shows both figures and says which one counts (SALES-EXTRAS-5).
+//   * 568 (the Owner, 24 Dec 2026, "compare today's shelf prices"): a returned
+//     item counts for its price today, also when it was discounted or free, and
+//     a whole bundle for its own price. The same price: nothing to pay; dearer:
+//     only the difference; cheaper: nothing back. The server works it out
+//     (exchange_credit_preview, exchange_bundle_preview). (424, until then: the
+//     lower of today's price and what was paid.)
+//   * 568: what is left to pay can be given a manual discount, with an internal
+//     reason: never more than it, and none when nothing is due
+//     (exchange_manual_discount checks the same).
 //   * The additional charge is taken in full now; an instalment is a label on
 //     that money, and the replacement invoice records it (SALES-EXTRAS-14).
 //   * 424 (the Owner, 9 Oct 2026, SALES-EXTRAS-M3): an exchange typed in late
@@ -89,7 +94,7 @@ export function exchangePaymentRowProblem(rows, allowedIds, instalmentId) {
 
 /**
  * What is wrong with the payments entered, or null.
- *   due      what the exchange charges now (the top-up; 0 when nothing is due)
+ *   due      what the exchange charges now (the top-up after any manual discount; 0 when nothing is due)
  *   received the sum of the amounts entered
  *   exact    a whole bundle: exactly the top-up (no instalment)
  */
@@ -97,9 +102,36 @@ export function exchangePaymentProblem({ due, received, exact }) {
   const d = Math.max(0, Math.round(num(due) * 100) / 100);
   const r = Math.round(num(received) * 100) / 100;
   if (d === 0 && r > 0) return `Nothing is due on this exchange, so no payment can be taken (${money(r)} entered). Remove the payment.`;
-  if (r - d > 0.001) return `Payments (${money(r)}) exceed the additional charge of ${money(d)}.`;
+  if (r - d > 0.001) return `Payments (${money(r)}) are more than the ${money(d)} due.`;
   if (exact && d - r > 0.001) return `This exchange needs exactly ${money(d)} paid now (${money(r)} entered).`;
-  if (!exact && d - r > 0.001) return `${money(d - r)} of the additional charge is not entered yet. The whole charge is taken now; an instalment only records how it is paid.`;
+  if (!exact && d - r > 0.001) return `${money(d - r)} of the ${money(d)} due is not entered yet. All of it is taken now; an instalment only records how it is paid.`;
+  return null;
+}
+
+/** 568: the most a manual discount's reason may hold (the server refuses more), as on the invoice form. */
+export const EXCHANGE_DISCOUNT_REASON_MAX = 300;
+
+/** 568: what is left to pay of the additional charge after the manual discount typed in. */
+export function dueAfterDiscount(charge, discount) {
+  return Math.max(0, cents(Math.max(0, num(charge)) - Math.max(0, num(discount))));
+}
+
+/**
+ * 568: what is wrong with the manual discount typed in, or null.
+ *   charge    the additional charge before it (0: nothing is due, so the page
+ *             shows no discount and sends none)
+ *   discount  the amount typed in; 0 or empty is no discount, and its reason is ignored
+ */
+export function exchangeDiscountProblem({ charge, discount, reason }) {
+  const c = Math.max(0, cents(charge));
+  if (discount === '' || discount === null || discount === undefined || Number(discount) === 0 || c === 0) return null;
+  const d = Number(discount);
+  if (!Number.isFinite(d) || Math.abs(d * 100 - Math.round(d * 100)) > 1e-6) return 'Enter the manual discount in dollars and cents.';
+  if (d < 0) return 'The manual discount cannot be negative.';
+  if (d - c > 0.001) return `The manual discount (${money(d)}) is more than the additional charge (${money(c)}).`;
+  const why = String(reason ?? '').trim();
+  if (!why) return 'Give the internal reason for this manual discount.';
+  if (why.length > EXCHANGE_DISCOUNT_REASON_MAX) return `The reason for the manual discount can be at most ${EXCHANGE_DISCOUNT_REASON_MAX} characters.`;
   return null;
 }
 
@@ -126,7 +158,7 @@ export function bundleQuoteFromRpc(data) {
     problem: data.problem ? exchangeServerWords(String(data.problem)) : null,
     credit: num(data.credit), replacement: num(data.replacement),
     topup: num(data.topup), nonrefundable: num(data.nonrefundable),
-    // 424: the two figures behind the credit (null from a server before 424)
+    // the returned bundle's price today (568: what it counts for), and what was paid
     todays_value: numOrNull(data.todays_value), paid: numOrNull(data.paid),
     returned: items(data.returned), replacement_items: items(data.replacement_items),
   };
@@ -143,7 +175,7 @@ export function affiliateHint(ctx) {
   return `Original sale: ${name} (no longer eligible), so left empty this exchange has no affiliate.`;
 }
 
-// ── 424: what a returned item counts for ──────────────────────────────────
+// ── 424, 568: what a returned item counts for ─────────────────────────────
 
 const figures = x => ({ todays: numOrNull(x?.todays), paid: numOrNull(x?.paid), credit: numOrNull(x?.credit) });
 
@@ -201,7 +233,7 @@ export function componentCredit(preview, lineId, productId, qty) {
 /**
  * What everything ticked counts for together: the plain lines (lineIds) whole
  * and each item of a bundle (picks: [{ invoice_item_id, product_id, quantity }])
- * for its quantity, each at the lower of its own two figures, pooled.
+ * for its quantity, pooled.
  * { todays, paid, credit, missing } as productLinesCredit: `missing` when an
  * item is not in the preview or has no price at this store (credit null).
  */
@@ -255,31 +287,13 @@ export function itemsProductType(productIds, typeOf) {
   return types.size === 1 ? [...types][0] : 'MIXED';
 }
 
-/**
- * One plain sentence saying which figure the credit is. For one item of a
- * bundle (`share`), what was paid is that item's share of what the bundle was
- * paid, not the bundle's whole price.
- */
-export function creditBasisText(fig, share = false) {
+/** 568: one plain sentence saying what the credit is; or why there is none. '' for no figures. */
+export function creditBasisText(fig, bundle = false) {
   if (!fig) return '';
-  const { todays, paid, credit } = fig;
-  const paidName = share ? 'its share of what the bundle was paid' : 'what was paid';
-  if (credit === null || credit === undefined || todays === null || todays === undefined) {
-    return 'No price at this store, so it cannot be valued here.';
-  }
-  if (num(paid) <= 0) return share ? 'The bundle was free, so it gives no credit.' : 'It was free, so it gives no credit.';
-  // Several lines, some cheaper today and some bought at less: each counts for
-  // the lower of its own two figures, so the credit is below both totals.
-  if (num(credit) < Math.min(num(todays), num(paid)) - 0.005) {
-    return `Each item counts for the lower of its own two figures: ${money(credit)} in all.`;
-  }
-  if (num(paid) < num(todays) - 0.005) {
-    return `Counts for ${paidName} (${money(paid)}), which is less than today's price (${money(todays)}).`;
-  }
-  if (num(todays) < num(paid) - 0.005) {
-    return `Counts for today's price (${money(todays)}), which is less than ${paidName} (${money(paid)}).`;
-  }
-  return `Counts for ${money(credit)}: today's price and ${paidName} are the same.`;
+  if (fig.credit === null || fig.credit === undefined) return 'No price at this store, so it cannot be valued here.';
+  return bundle
+    ? 'The returned bundle counts for its own price today, also when it was discounted or free.'
+    : 'Each returned item counts for its price today, also when it was discounted or free.';
 }
 
 // ── 424: the exchange's day, and its instalment label ───────────────────────

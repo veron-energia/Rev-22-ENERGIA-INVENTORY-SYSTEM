@@ -13,6 +13,8 @@
 // 'Manual price override' only, and staff see the reason on screen. AFTER-9: a promotion's contents and top-up,
 // and an exchange invoice's labels, on the PDF and image as on the print.
 // CREATE-18: the print escapes quotes too, as some values sit in attributes.
+// 568: a manual discount on an exchange has a row of its own beside the exchange
+// credit, on every copy; its reason is internal.
 //
 // Run: node --test scripts/invoices/tests/copy-refund-rows.test.mjs
 import test from 'node:test';
@@ -24,7 +26,7 @@ const built = await build({
   stdin: { contents: `export * from './src/lib/invoices/customerCopy';`, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, write: false, format: 'esm', platform: 'node',
 });
-const { copyMoneyRows, focCopyNote, priceOverrideCopyNote, promotionCopyNotes, exchangeCopyLabels, escapeHtml } =
+const { copyMoneyRows, focCopyNote, priceOverrideCopyNote, promotionCopyNotes, exchangeCopyLabels, copyDiscountRows, escapeHtml } =
   await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].text).toString('base64'));
 
 test('a fully refunded invoice: every receipt, the refund, and nothing left', () => {
@@ -103,6 +105,33 @@ test('AFTER-9: an exchange invoice says so; any other does not', () => {
     discountLabel: 'Exchange credit applied', totalLabel: 'Net top-up' });
   assert.deepEqual(exchangeCopyLabels(null), { headerNote: null, discountLabel: 'Discount', totalLabel: 'Total' });
   assert.deepEqual(exchangeCopyLabels({ found: false }), { headerNote: null, discountLabel: 'Discount', totalLabel: 'Total' });
+});
+
+test('568: an exchange invoice\'s manual discount is a row of its own; any other invoice has one discount row', () => {
+  const ex = { found: true, original_invoice_no: 'INV-T-0001' };
+  // S$468 of goods: S$450 of credit, S$10 off by hand, S$8 to pay
+  assert.deepEqual(copyDiscountRows(ex, { discount_total: '460.00', manual_discount: '10.00' }),
+    [['Exchange credit applied', '−S$450.00'], ['Discount', '−S$10.00']]);
+  assert.deepEqual(copyDiscountRows(ex, { discount_total: 460, manual_discount: 10 }, '-'),
+    [['Exchange credit applied', '-S$450.00'], ['Discount', '-S$10.00']], 'the PDF\'s minus');
+  // nothing off by hand (or an exchange from before 568): the credit alone, as before
+  for (const none of [0, null, undefined]) {
+    assert.deepEqual(copyDiscountRows(ex, { discount_total: 100, manual_discount: none }), [['Exchange credit applied', '−S$100.00']]);
+  }
+  // no credit at all, only the discount
+  assert.deepEqual(copyDiscountRows(ex, { discount_total: 5, manual_discount: 5 }),
+    [['Exchange credit applied', '−S$0.00'], ['Discount', '−S$5.00']]);
+  // an ordinary invoice: one row with everything in it, its manual discount too
+  for (const no of [null, undefined, { found: false }]) {
+    assert.deepEqual(copyDiscountRows(no, { discount_total: 30, manual_discount: 10 }), [['Discount', '−S$30.00']]);
+  }
+  assert.deepEqual(copyDiscountRows(null, {}), [['Discount', '−S$0.00']]);
+});
+
+test('568: the PDF, the image, the print and the screen all take their discount rows from there', () => {
+  const page = readFileSync('src/pages/InvoicesPage.tsx', 'utf8');
+  assert.equal(page.split('copyDiscountRows(detailExchange, detail').length - 1, 3, 'the PDF/image, the print and the screen');
+  assert.ok(!/exLabels\.discountLabel|labels\.discountLabel/.test(page), 'no copy writes the discount on its own');
 });
 
 test('CREATE-18: the print escapes everything an attribute could be closed by', () => {

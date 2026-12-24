@@ -784,7 +784,7 @@ const ReportsPage: React.FC = () => {
       case 'r_exchange_inv': return { rows: exchLoad.data, sheet: 'Exchange Invoices', columns: [
         col('Exchange', r => r.exchange_no), col('Invoice', r => r.invoice_no ?? null), col('Store', r => r.store_name), col('Customer', r => r.customer_name ?? null),
         col('Date', r => r.exchange_date ? dateOnly(r.exchange_date) : new Date(r.created_at).toLocaleDateString('en-GB')), col('Credit', r => cents(r.returned_credit)),
-        col('Replacement', r => cents(r.replacement_total)), col('Top-up', r => orDash(Number(r.topup_amount), cents)),
+        col('Replacement', r => cents(r.replacement_total)), col('Discount', r => orDash(Number(r.manual_discount ?? 0), cents)), col('Top-up', r => orDash(Number(r.topup_amount), cents)),
         col('Non-refundable', r => orDash(Number(r.nonrefundable_amount), cents)), col('FOC', r => r.is_foc ? `FOC ${money(Number(r.foc_amount))}` : null)] };
       case 'r_transfers': return { rows: trReceiptsLoad.data, sheet: 'Transfer receipts', name: 'receipts', columns: [
         col('From', r => r.source_name), col('To', r => r.dest_name), col('Received', r => new Date(r.received_at).toLocaleString()),
@@ -1317,8 +1317,8 @@ const ReportsPage: React.FC = () => {
               })()}
               {tab === 'r_exchange_inv' && (
                 <table>
-                  <thead><tr><th>Exchange</th><th>Invoice</th><th>Store</th><th>Customer</th><th>Date</th><th style={{ textAlign: 'right' }}>Credit</th><th style={{ textAlign: 'right' }}>Replacement</th><th style={{ textAlign: 'right' }}>Top-up</th><th style={{ textAlign: 'right' }}>Non-refundable</th><th>FOC</th></tr></thead>
-                  <tbody>{exchLoad.data.length === 0 ? <tr><td colSpan={10} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 30 }}>No exchanges</td></tr>
+                  <thead><tr><th>Exchange</th><th>Invoice</th><th>Store</th><th>Customer</th><th>Date</th><th style={{ textAlign: 'right' }}>Credit</th><th style={{ textAlign: 'right' }}>Replacement</th><th style={{ textAlign: 'right' }}>Discount</th><th style={{ textAlign: 'right' }}>Top-up</th><th style={{ textAlign: 'right' }}>Non-refundable</th><th>FOC</th></tr></thead>
+                  <tbody>{exchLoad.data.length === 0 ? <tr><td colSpan={11} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 30 }}>No exchanges</td></tr>
                     : exchLoad.data.map((r, i) => <tr key={i}>
                         <td style={{ fontWeight: 600 }}>{r.exchange_no}</td>
                         <td style={{ fontSize: 12 }}>{r.invoice_no ?? '—'}</td>
@@ -1327,6 +1327,7 @@ const ReportsPage: React.FC = () => {
                         <td style={{ fontSize: 12 }}>{r.exchange_date ? dateOnly(r.exchange_date) : new Date(r.created_at).toLocaleDateString('en-GB')}</td>
                         <td style={{ textAlign: 'right' }}>{money(Number(r.returned_credit))}</td>
                         <td style={{ textAlign: 'right' }}>{money(Number(r.replacement_total))}</td>
+                        <td style={{ textAlign: 'right' }}>{Number(r.manual_discount ?? 0) > 0 ? money(Number(r.manual_discount)) : '—'}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700 }}>{Number(r.topup_amount) > 0 ? money(Number(r.topup_amount)) : '—'}</td>
                         <td style={{ textAlign: 'right', color: Number(r.nonrefundable_amount) > 0 ? 'var(--danger)' : 'inherit' }}>{Number(r.nonrefundable_amount) > 0 ? money(Number(r.nonrefundable_amount)) : '—'}</td>
                         <td>{r.is_foc ? <span className="badge badge-success">FOC {money(Number(r.foc_amount))}</span> : '—'}</td>

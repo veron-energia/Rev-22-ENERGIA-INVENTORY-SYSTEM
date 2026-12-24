@@ -129,6 +129,8 @@ declare
                              -- bundles in any mix (the page reaches it through
                              -- create_exchange_with_details('items', ...), which checks who asks)
                              'create_items_exchange',
+                             -- 568: the check of an exchange's manual discount (its two creators call it)
+                             'exchange_manual_discount',
                              -- 458: rentals follow their invoice's correction and refund (correct_invoice
                              -- and settle_waiting_special_docs_on_refund call them, as the definer)
                              'invoice_rental_correction_check','invoice_rentals_follow_lines',

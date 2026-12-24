@@ -10,7 +10,9 @@
 -- A test file that runs it inside its own rolled-back transaction, only to put the search paths back
 -- before it checks older md5s, sets energia.undo546_skip_body_check to on (session-local) first:
 -- then the body check alone is skipped (a later migration may have replaced some of these bodies),
--- and the flag is cleared again. A real undo never sets it and is as strict as above. One transaction,
+-- a function that a later migration gave other arguments is left as it is (568: the two exchange
+-- creators, which such a file never calls by these signatures), and the flag is cleared again. A real
+-- undo never sets it and is as strict as above (after 568: run undo-568 first). One transaction,
 -- all or nothing; it waits at most 5 seconds for a lock. The 546 row in
 -- supabase_migrations.schema_migrations stays; with the user's OK, remove that one row or record
 -- this UNDO beside it.
@@ -1044,40 +1046,48 @@ declare
   v_lock text := current_setting('lock_timeout');
   v_missing int; v_546 int; v_before int; v_src text; t text;
   v_skip boolean := coalesce(current_setting('energia.undo546_skip_body_check', true), '') = 'on';
+  v_targets text[] := c_targets;
 begin
   perform set_config('search_path', 'public', true);
   perform set_config('lock_timeout', '5s', true);
   -- The test files' flag is for this one run.
   perform set_config('energia.undo546_skip_body_check', '', true);
+  -- In a test file only: a function that is there under the same name with other arguments (a later
+  -- migration changed them) is left out. One that is not there at all still stops it below.
+  if v_skip then
+    select array_agg(x order by o) into v_targets from unnest(c_targets) with ordinality u(x, o)
+     where to_regprocedure('public.' || x) is not null
+        or not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = split_part(x, '(', 1));
+  end if;
 
   -- 1. Checks: nothing is changed before all of them pass
-  select count(*) filter (where to_regprocedure('public.' || x) is null) into v_missing from unnest(c_targets) x;
+  select count(*) filter (where to_regprocedure('public.' || x) is null) into v_missing from unnest(v_targets) x;
   if v_missing > 0 then
     raise exception 'undo 546: % of its 1022 functions are missing. Nothing was changed.', v_missing; end if;
   select count(*) filter (where 'search_path=public, pg_temp' = any (p.proconfig) and not 'search_path=public' = any (p.proconfig)),
          count(*) filter (where 'search_path=public' = any (p.proconfig))
     into v_546, v_before
-    from unnest(c_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x);
-  if v_before = cardinality(c_targets) then
+    from unnest(v_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x);
+  if v_before = cardinality(v_targets) then
     raise exception 'undo 546: the functions are already as before 546; 546 is not in. Nothing was changed.'; end if;
-  if v_546 <> cardinality(c_targets) then
+  if v_546 <> cardinality(v_targets) then
     raise exception 'undo 546: only % of its 1022 functions have 546''s search_path public, pg_temp. Nothing was changed.', v_546; end if;
   select md5(string_agg(md5(p.prosrc), '' order by p.oid::regprocedure::text)) into v_src
-    from unnest(c_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x);
+    from unnest(v_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x);
   if v_src <> c_tsrc and not v_skip then
     raise exception 'undo 546: the bodies of its functions are not the ones 546 was made with (a later migration changed one). Nothing was changed.'; end if;
 
   -- 2. Put back
-  foreach t in array c_targets loop
+  foreach t in array v_targets loop
     execute format('alter function public.%s set search_path = public', t);
   end loop;
 
   -- 3. Checks after
-  if (select count(*) from unnest(c_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x)
-       where 'search_path=public' = any (p.proconfig) and not 'search_path=public, pg_temp' = any (p.proconfig)) <> cardinality(c_targets) then
+  if (select count(*) from unnest(v_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x)
+       where 'search_path=public' = any (p.proconfig) and not 'search_path=public, pg_temp' = any (p.proconfig)) <> cardinality(v_targets) then
     raise exception 'undo 546: the functions are not as before 546 after putting them back'; end if;
   if (select md5(string_agg(md5(p.prosrc), '' order by p.oid::regprocedure::text))
-        from unnest(c_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x)) <> v_src then
+        from unnest(v_targets) x join pg_proc p on p.oid = to_regprocedure('public.' || x)) <> v_src then
     raise exception 'undo 546: a function body changed'; end if;
 
   perform set_config('lock_timeout', v_lock, true);

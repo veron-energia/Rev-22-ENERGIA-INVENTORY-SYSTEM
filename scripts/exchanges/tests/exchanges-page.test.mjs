@@ -15,9 +15,12 @@
 // and that money entered on a payment row left without a method is refused
 // rather than counted as received and then dropped.
 //
-// 424: a returned item counts for the lower of today's price and what was
-// paid (the server's exchange_credit_preview), and the page shows both and
-// says which counts; without the preview nothing is valued or sent
+// 568 (the Owner, 24 Dec 2026): a returned item counts for its price today,
+// also when it was discounted or free (the server's exchange_credit_preview),
+// so a swap at the same price asks for nothing; the page shows today's prices
+// only. What is left to pay can be given a manual discount, up to all of it,
+// with an internal reason: shown on the exchange for staff, its amount printed,
+// the reason never. Without the preview nothing is valued or sent
 // (SALES-EXTRAS-5). The replacement bundle picker offers only promotions on
 // sale today (SALES-EXTRAS-9). Each new exchange starts empty, the list shows
 // the exchange date, no "balance stays owed", and an instalment's method and
@@ -158,7 +161,7 @@ function makeFixture() {
                  paid_at: '2026-10-05T03:00:00Z', is_exchange: true, exchange_id: 'ex-1' }],
     items: [
       { id: 'li-a', invoice_id: 'inv-1', line_kind: 'product', product_id: 'p-a', quantity: 1, exchanged_at: null, component_exchanged: null },
-      // bought at S$60 (a discount); S$100 today
+      // bought at S$60 (a discount); S$100 today, which is what it counts for
       { id: 'li-b', invoice_id: 'inv-1', line_kind: 'product', product_id: 'p-b', quantity: 1, exchanged_at: null, component_exchanged: null },
       { id: 'li-w', invoice_id: 'inv-2', line_kind: 'product', product_id: 'p-a', quantity: 1, exchanged_at: null, component_exchanged: null },
       { id: 'li-ab', invoice_id: 'inv-1', line_kind: 'promotion', promotion_id: 'pr-ab', quantity: 1, exchanged_at: null, component_exchanged: null },
@@ -181,6 +184,13 @@ function makeFixture() {
         raised_by: 'u-c', created_by: 'u-own', exchange_invoice_id: 'inv-x1' },
       { id: 'ex-2', exchange_no: 'EX-T-0002', customer_id: 'c-buyer', processing_store_id: 'st-1', exchange_date: null,
         created_at: '2026-10-08T17:30:00Z', returned_credit_total: 100, replacement_total: 100, topup_amount: 0, nonrefundable_amount: 0 },
+      // 568: a S$5 discount on S$20, and all S$20 of it
+      { id: 'ex-3', exchange_no: 'EX-T-0003', customer_id: 'c-buyer', processing_store_id: 'st-1', exchange_date: '2026-10-06',
+        created_at: '2026-10-06T03:00:00Z', returned_credit_total: 100, replacement_total: 120, topup_amount: 15, nonrefundable_amount: 0,
+        manual_discount: 5, manual_discount_reason: 'Regular <b>customer</b>', original_invoice_id: 'inv-1', created_by: 'u-own', exchange_invoice_id: 'inv-x1' },
+      { id: 'ex-4', exchange_no: 'EX-T-0004', customer_id: 'c-buyer', processing_store_id: 'st-1', exchange_date: '2026-10-07',
+        created_at: '2026-10-07T03:00:00Z', returned_credit_total: 100, replacement_total: 120, topup_amount: 0, nonrefundable_amount: 0,
+        manual_discount: 20, manual_discount_reason: 'Our mistake', original_invoice_id: 'inv-1', created_by: 'u-own', exchange_invoice_id: 'inv-x1' },
     ],
     exchangeItems: [
       { id: 'xi-1', exchange_id: 'ex-1', direction: 'returned', original_invoice_item_id: 'li-ab', product_id: 'p-a', quantity: 1, unit_price: 75, line_total: 75 },
@@ -190,8 +200,8 @@ function makeFixture() {
     exchangePayments: [{ id: 'xp-1', exchange_id: 'ex-1', payment_method_id: 'm-card', amount: 20, reference: 'R-77' }],
   };
 }
-const fig = (todays, paid) => ({ todays, paid, credit: Math.min(todays, paid) });
-// exchange_credit_preview as 424 answers it, for the fixture's invoices
+const fig = (todays, paid) => ({ todays, paid, credit: todays });
+// exchange_credit_preview as 568 answers it, for the fixture's invoices
 function creditPreview(invoiceId) {
   if (invoiceId === 'inv-2') return { lines: [{ invoice_item_id: 'li-w', line_kind: 'product', quantity: 1, ...fig(100, 100) }] };
   const bundle = (id, n) => ({ invoice_item_id: id, line_kind: 'promotion', quantity: n, ...fig(200 * n, 150 * n),
@@ -223,7 +233,7 @@ function createBackend(fx) {
     },
     exchange_bundle_preview: a => b.quoteProblem ? { problem: b.quoteProblem } : a.p_new_promotion_id === 'pr-tr'
       ? { problem: BENEFIT }
-      : { problem: null, credit: 200, todays_value: 250, paid: 200, replacement: 360, topup: 160, nonrefundable: 0,
+      : { problem: null, credit: 250, todays_value: 250, paid: 200, replacement: 360, topup: 110, nonrefundable: 0,
           returned: [{ product_id: 'p-a', name: 'XM A', quantity: 1 }, { product_id: 'p-b', name: 'XM B', quantity: 1 }],
           replacement_items: [{ product_id: 'p-c', name: 'XM C', quantity: 3 }] },
     create_exchange_with_details: () => {
@@ -400,37 +410,41 @@ test('a whole bundle shows the server\'s figures, and is paid exactly, now, by a
   const asked = callsOf('exchange_bundle_preview').at(-1);
   assert.deepEqual(asked.args, { p_original_invoice_id: 'inv-1', p_processing_store_id: 'st-1',
     p_original_invoice_item_id: 'li-ab', p_new_promotion_id: 'pr-ccc' });
-  for (const s of ["Returned bundle, today's valueS$250.00", 'Returned bundle, what was paidS$200.00',
-                   'Exchange credit (the lower of the two)S$200.00', 'Replacement bundleS$360.00',
-                   'Additional charge (paid in full now)S$160.00', 'Back to stock: XM A ×1, XM B ×1', 'Out of stock: XM C ×3']) {
+  for (const s of ["Returned bundle, today's priceS$250.00",
+                   'The returned bundle counts for its own price today, also when it was discounted or free.',
+                   "Replacement bundle, today's priceS$360.00",
+                   'Additional charge (paid in full now)S$110.00', 'Back to stock: XM A ×1, XM B ×1', 'Out of stock: XM C ×3']) {
     assert.ok(text().includes(s), `missing: ${s}`);
   }
-  assert.ok(text().includes('Additional payment (S$160.00 due) — exactly this amount, now'));
+  assert.ok(!text().includes('what was paid') && !text().includes('the lower of the two'), 'only today\'s prices are shown');
+  assert.ok(text().includes('Additional payment (S$110.00 due) — exactly this amount, now'));
   await click(button('Add payment', modal()));
   const sel = paymentSelects()[0];
   const names = [...sel.options].map(o => o.textContent);
   assert.ok(!names.some(n => n.startsWith('Wallet')), `a Wallet method is offered: ${names.join('|')}`);
   assert.ok(!names.includes('Instalment'), 'a whole bundle is not paid by instalment');
   const amount = modal().querySelector('input[placeholder="Amount"]');
-  assert.equal(amount.value, '160');
+  assert.equal(amount.value, '110');
   await readyToConfirm();
 
   // short: refused on the page, nothing sent
   await setValue(amount, '100');
   await click(button('Complete Exchange'));
-  assert.ok(text().includes('This exchange needs exactly S$160.00 paid now (S$100.00 entered).'), text().slice(0, 400));
+  assert.ok(text().includes('This exchange needs exactly S$110.00 paid now (S$100.00 entered).'), text().slice(0, 400));
   assert.equal(callsOf('create_exchange_with_details').length, 0);
 
   // exact: confirmed with the figures, and sent as entered
-  await setValue(amount, '160');
+  await setValue(amount, '110');
   await click(button('Complete Exchange'));
-  assert.ok(modal().textContent.includes('Credit S$200.00 · Replacement S$360.00 · S$160.00 paid now'), modal().textContent);
+  assert.ok(modal().textContent.includes('Credit S$250.00 · Replacement S$360.00 · S$110.00 paid now'), modal().textContent);
   await setValue(modal().querySelector('input[placeholder="Owner One"]'), 'Owner One');
   await click(button('Confirm & Complete'));
   const sent = callsOf('create_exchange_with_details');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].args.p_kind, 'bundle');
-  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 160, reference: '' }]);
+  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 110, reference: '' }]);
+  assert.equal(sent[0].args.p_payload.manual_discount, 0);
+  assert.equal(sent[0].args.p_payload.manual_discount_reason, null);
   assert.equal(sent[0].args.p_payload.new_promotion_id, 'pr-ccc');
   assert.deepEqual(sent[0].args.p_payload.affiliate, { mode: 'inherit' });
   assert.ok(alerts.at(-1).includes('EXB-20261009-abc123'));
@@ -472,45 +486,207 @@ const tickItem = async (lineId, name) => {
   await click(l.querySelector('input'));
 };
 
-test('a discounted item counts for what was paid, and the page shows both figures', async () => {
+test('568: a discounted item counts for its price today, and only the difference is paid', async () => {
   await openOnInvoice();
   const line = [...modal().querySelectorAll('label')].find(x => x.textContent.includes('XM B × 1'));
-  assert.ok(line.textContent.includes('paid S$60.00 · today S$100.00'), line.textContent);
+  assert.ok(line.textContent.includes('today S$100.00') && !line.textContent.includes('paid'), line.textContent);
   await returnLine('XM B × 1');
   await pickSearch('Search product name or SKU', 'XM C — S$120.00 (stock 50)');
-  for (const t of ["Returned, today's priceS$100.00", 'Returned, what was paidS$60.00',
-                   'Exchange credit (the lower of the two)S$60.00',
-                   "Counts for what was paid (S$60.00), which is less than today's price (S$100.00).",
-                   'Additional payment (S$60.00 due)']) {
+  for (const t of ["Returned, today's priceS$100.00", "Replacement, today's priceS$120.00", 'Additional chargeS$20.00',
+                   'Each returned item counts for its price today, also when it was discounted or free.',
+                   'Additional payment (S$20.00 due)']) {
     assert.ok(text().includes(t), `missing: ${t}`);
   }
+  assert.ok(!text().includes('S$60.00') && !text().includes('the lower of the two'), 'what was paid is not shown');
   await click(button('Add payment', modal()));
-  assert.equal(modal().querySelector('input[placeholder="Amount"]').value, '60');
+  assert.equal(modal().querySelector('input[placeholder="Amount"]').value, '20');
   await readyToConfirm();
   await click(button('Complete Exchange'));
-  assert.ok(modal().textContent.includes('Credit S$60.00 · Replacement S$120.00 · S$60.00 paid now'), modal().textContent);
+  assert.ok(modal().textContent.includes('Credit S$100.00 · Replacement S$120.00 · S$20.00 paid now'), modal().textContent);
   await setValue(modal().querySelector('input[placeholder="Owner One"]'), 'Owner One');
   await click(button('Confirm & Complete'));
   const sent = callsOf('create_exchange_with_details');
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].args.p_payload.returned, [{ invoice_item_id: 'li-b', quantity: 1 }]);
-  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 60, reference: '' }]);
+  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 20, reference: '' }]);
   assert.equal(sent[0].args.p_payload.instalment, null);
+  assert.equal(sent[0].args.p_payload.manual_discount, 0);
+  assert.equal(sent[0].args.p_payload.manual_discount_reason, null);
   const asked = callsOf('exchange_credit_preview').at(-1);
   assert.deepEqual(asked.args, { p_original_invoice_id: 'inv-1', p_processing_store_id: 'st-1' });
 });
 
-test('one item of a bundle counts for its share of what the bundle was paid', async () => {
+test('568: one item of a bundle swapped for another at the same price: nothing to pay, no payment, no discount', async () => {
   await openOnInvoice();
-  await tickItem('li-ab', 'XM A');
-  await pickSearch('Search product name or SKU', 'XM C — S$120.00 (stock 50)');
-  for (const t of ['Exchange credit (the lower of the two)S$75.00', 'Returned, its share of what the bundle was paidS$75.00',
-                   "Counts for its share of what the bundle was paid (S$75.00), which is less than today's price (S$100.00).",
-                   'Additional payment (S$45.00 due)']) {
+  assert.ok(itemRow('li-ab', 'XM A').textContent.includes('today S$100.00'), itemRow('li-ab', 'XM A').textContent);
+  await tickItem('li-ab', 'XM A');         // its share of what the bundle was paid is S$75
+  await pickSearch('Search product name or SKU', 'XM B — S$100.00 (stock 50)');
+  for (const t of ["Returned, today's priceS$100.00", "Replacement, today's priceS$100.00", 'Even exchangeS$0.00']) {
     assert.ok(text().includes(t), `missing: ${t}`);
   }
-  // The bundle's whole price is never called what was paid for one item.
-  assert.ok(!text().includes('Returned, what was paid'), 'the item\'s share is labelled as what was paid');
+  assert.ok(!text().includes('Additional payment ('), 'no payment is asked');
+  assert.ok(!text().includes('its share') && !text().includes('S$75.00'), 'the share of the bundle is not shown');
+  assert.equal(modal().querySelector('#exchange-discount') === null, true, 'no discount where nothing is due');
+  await readyToConfirm();
+  await click(button('Complete Exchange'));
+  assert.ok(modal().textContent.includes('Credit S$100.00 · Replacement S$100.00 · even exchange'), modal().textContent);
+  await setValue(modal().querySelector('input[placeholder="Owner One"]'), 'Owner One');
+  await click(button('Confirm & Complete'));
+  const sent = callsOf('create_exchange_with_details');
+  assert.equal(sent.length, 1, dangerText());
+  assert.deepEqual(sent[0].args.p_payload.returned, [{ invoice_item_id: 'li-ab', product_id: 'p-a', quantity: 1 }]);
+  assert.deepEqual(sent[0].args.p_payload.replacement, [{ product_id: 'p-b', quantity: 1 }]);
+  assert.deepEqual(sent[0].args.p_payload.payments, []);
+  assert.equal(sent[0].args.p_payload.manual_discount, 0);
+});
+
+// ── 568: the manual discount ───────────────────────────────────────────────
+const discountInput = () => modal().querySelector('#exchange-discount');
+const discountReasonInput = () => modal().querySelector('#exchange-discount-reason');
+const labelOf = el => modal().querySelector(`label[for="${el.id}"]`)?.textContent;
+const openWithCharge = async () => {       // XM A (S$100) for XM C (S$120): S$20 to pay
+  await openOnInvoice();
+  await returnLine('XM A × 1');
+  await pickSearch('Search product name or SKU', 'XM C — S$120.00 (stock 50)');
+};
+
+test('568: part of the charge taken off: the rest is paid, and the discount goes with its reason', async () => {
+  await openWithCharge();
+  assert.equal(labelOf(discountInput()), 'Manual Discount (S$)');
+  assert.equal(discountReasonInput() === null, true, 'no reason is asked before there is a discount');
+  await setValue(discountInput(), '5');
+  assert.equal(labelOf(discountReasonInput()), 'Manual discount reason *');
+  assert.ok(text().includes('Kept on the record for staff. Never printed or sent to the customer.'));
+  for (const t of ['Additional chargeS$20.00', 'Manual discount−S$5.00', 'To pay nowS$15.00', 'Additional payment (S$15.00 due)']) {
+    assert.ok(text().includes(t), `missing: ${t}`);
+  }
+  await click(button('Add payment', modal()));
+  assert.equal(modal().querySelector('input[placeholder="Amount"]').value, '15');
+  assert.ok(text().includes('To pay after the discount: S$15.00'), text().slice(-900));
+  await readyToConfirm();
+  // no reason: refused here, nothing sent
+  await click(button('Complete Exchange'));
+  assert.ok(dangerText().includes('Give the internal reason for this manual discount.'), dangerText());
+  assert.equal(document.querySelectorAll('.modal').length, 1, 'no confirmation opens');
+  await setValue(discountReasonInput(), '  Regular customer ');
+  await click(button('Complete Exchange'));
+  assert.ok(modal().textContent.includes('Credit S$100.00 · Replacement S$120.00 · Manual discount −S$5.00 · S$15.00 paid now'), modal().textContent);
+  await confirmAs();
+  const sent = callsOf('create_exchange_with_details');
+  assert.equal(sent.length, 1, dangerText());
+  assert.equal(sent[0].args.p_payload.manual_discount, 5);
+  assert.equal(sent[0].args.p_payload.manual_discount_reason, 'Regular customer');
+  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 15, reference: '' }]);
+});
+
+test('568: all of the charge taken off: nothing to pay, and a payment entered before is not sent', async () => {
+  await openWithCharge();
+  await click(button('Add payment', modal()));
+  await setValue(discountInput(), '20');
+  await setValue(discountReasonInput(), 'Our mistake');
+  assert.ok(text().includes('To pay nowS$0.00'), 'nothing is left to pay');
+  assert.ok(!text().includes('Additional payment ('), 'no payment is asked');
+  await readyToConfirm();
+  await click(button('Complete Exchange'));
+  assert.ok(modal().textContent.includes('Manual discount −S$20.00 · nothing to pay'), modal().textContent);
+  await confirmAs();
+  const sent = callsOf('create_exchange_with_details');
+  assert.equal(sent.length, 1, dangerText());
+  assert.equal(sent[0].args.p_payload.manual_discount, 20);
+  assert.equal(sent[0].args.p_payload.manual_discount_reason, 'Our mistake');
+  assert.deepEqual(sent[0].args.p_payload.payments, []);
+  assert.equal(sent[0].args.p_payload.instalment, null);
+});
+
+test('568: more than the charge, below zero or under a cent is refused; the payment must be what is left', async () => {
+  await openWithCharge();
+  await click(button('Add payment', modal()));               // S$20
+  await readyToConfirm();
+  const refused = async (amount, words) => {
+    await setValue(discountInput(), amount);
+    if (discountReasonInput()) await setValue(discountReasonInput(), 'Goodwill');
+    await click(button('Complete Exchange'));
+    assert.ok(dangerText().includes(words), `${amount}: ${dangerText()}`);
+    assert.equal(document.querySelectorAll('.modal').length, 1, `${amount}: no confirmation opens`);
+  };
+  await refused('20.01', 'The manual discount (S$20.01) is more than the additional charge (S$20.00).');
+  await refused('-1', 'The manual discount cannot be negative.');
+  await refused('1.005', 'Enter the manual discount in dollars and cents.');
+  // S$20 was entered before the discount
+  await refused('5', 'Payments (S$20.00) are more than the S$15.00 due.');
+  assert.equal(callsOf('create_exchange_with_details').length, 0);
+});
+
+test('568: a discount on a whole bundle; the exact payment is what is left', async () => {
+  await openOnInvoice();
+  await click(button('Whole bundle', modal()));
+  await setValue(selectWithOption('XM Bundle AB × 1'), 'li-ab');
+  await pickSearch('Search bundle name, code or price', 'XM Bundle CCC — S$300.00');
+  await setValue(discountInput(), '10');
+  await setValue(discountReasonInput(), 'Goodwill');
+  for (const t of ['Additional charge (paid in full now)S$110.00', 'Manual discount−S$10.00', 'To pay nowS$100.00',
+                   'Additional payment (S$100.00 due) — exactly this amount, now']) {
+    assert.ok(text().includes(t), `missing: ${t}`);
+  }
+  await click(button('Add payment', modal()));
+  await readyToConfirm();
+  await click(button('Complete Exchange'));
+  assert.ok(modal().textContent.includes('Credit S$250.00 · Replacement S$360.00 · Manual discount −S$10.00 · S$100.00 paid now'), modal().textContent);
+  await confirmAs();
+  const sent = callsOf('create_exchange_with_details');
+  assert.equal(sent.length, 1, dangerText());
+  assert.equal(sent[0].args.p_kind, 'bundle');
+  assert.equal(sent[0].args.p_payload.manual_discount, 10);
+  assert.equal(sent[0].args.p_payload.manual_discount_reason, 'Goodwill');
+  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 100, reference: '' }]);
+});
+
+test('568: the discount goes with its exchange: not to the other mode, nor to a swap with nothing due', async () => {
+  await openWithCharge();
+  await setValue(discountInput(), '5');
+  await setValue(discountReasonInput(), 'Goodwill');
+  await click(button('Whole bundle', modal()));
+  await click(button('Items', modal()));
+  await returnLine('XM A × 1');
+  assert.equal(discountInput().value, '', 'a changed mode starts without a discount');
+  await setValue(discountInput(), '5');
+  await setValue(discountReasonInput(), 'Goodwill');
+  // back to a same-price swap: the box goes, and nothing of it is sent
+  await returnLine('XM B × 1');            // two items back (S$200) for one at S$120
+  assert.equal(discountInput() === null, true, 'nothing is due, so there is no discount');
+  await readyToConfirm();
+  await click(button('Complete Exchange'));
+  assert.ok(modal().textContent.includes('Credit S$200.00 · Replacement S$120.00 · S$80.00 unused (non-refundable)'), modal().textContent);
+  await confirmAs();
+  const sent = callsOf('create_exchange_with_details');
+  assert.equal(sent.length, 1, dangerText());
+  assert.equal(sent[0].args.p_payload.manual_discount, 0);
+  assert.equal(sent[0].args.p_payload.manual_discount_reason, null);
+});
+
+test('568: the list, the detail and the print show the discount; its reason stays inside', async () => {
+  await mount();
+  const written = [];
+  dom.window.open = () => ({ closed: false, document: { write: h => written.push(h), close() {} } });
+  const row = no => [...document.querySelectorAll('tbody tr')].find(tr => tr.textContent.includes(no));
+  assert.ok(row('EX-T-0003').textContent.includes('S$15.00after S$5.00 discount'), row('EX-T-0003').textContent);
+  assert.ok(row('EX-T-0004').textContent.includes('—after S$20.00 discount'), row('EX-T-0004').textContent);
+  assert.ok(!row('EX-T-0001').textContent.includes('discount'), 'an exchange without one says nothing of it');
+  for (const [no, discount, left, reason] of [['EX-T-0003', '5.00', '15.00', 'Regular'], ['EX-T-0004', '20.00', '0.00', 'Our mistake']]) {
+    await click(row(no).querySelector('button'));
+    const t = modal().textContent;
+    assert.ok(t.includes(`Manual discount−S$${discount}Internal reason: ${reason}`), t);
+    assert.ok(t.includes(`Additional chargeS$${left}`), t);
+    await click(button('Print', modal()));
+    const doc = new JSDOM(written.at(-1)).window.document;
+    for (const c of doc.querySelectorAll('.copy')) {
+      assert.ok(c.textContent.includes(`Discount−S$${discount}`), c.textContent);
+      assert.ok(c.textContent.includes(`Additional chargeS$${left}`), c.textContent);
+      assert.ok(!c.textContent.includes('Even exchange'), 'a discounted charge is not an even exchange');
+    }
+    assert.ok(!written.at(-1).includes(reason) && !/internal reason/i.test(written.at(-1)), 'the reason is never printed');
+    await click(button('Close', modal()));
+  }
 });
 
 test('without the server\'s figures nothing is valued or sent', async () => {
@@ -658,13 +834,12 @@ test('a plain line and two items of a bundle go in one exchange, their credit po
   await openOnInvoice();
   assert.ok(button('Items', modal()) && button('Whole bundle', modal()), 'Items and Whole bundle are the two modes');
   assert.ok(!button('Bundle component', modal()) && !button('Product', modal()), 'the old modes are gone');
-  await returnLine('XM B × 1');            // paid S$60, S$100 today: counts S$60
-  await tickItem('li-ab', 'XM A');         // S$75 share each
+  await returnLine('XM B × 1');            // paid S$60, S$100 today: counts S$100
+  await tickItem('li-ab', 'XM A');         // S$100 today each
   await tickItem('li-ab', 'XM B');
   await pickSearch('Search product name or SKU', 'XM C — S$120.00 (stock 50)');
-  for (const t of ["Returned, today's priceS$300.00", 'Returned, what was paid (a bundle item: its share)S$210.00',
-                   'Exchange credit (the lower of the two)S$210.00', 'Replacement totalS$120.00',
-                   'Unused value (non-refundable)S$90.00']) {
+  for (const t of ["Returned, today's priceS$300.00", "Replacement, today's priceS$120.00",
+                   'Unused value (non-refundable)S$180.00']) {
     assert.ok(text().includes(t), `missing: ${t}`);
   }
   assert.ok(!text().includes('Additional payment ('), 'nothing is due');
@@ -677,7 +852,7 @@ test('a plain line and two items of a bundle go in one exchange, their credit po
   assert.ok(conf.includes('XM B × 1') && conf.includes('XM A × 1') && conf.includes('(item of XM Bundle AB)'), conf);
   assert.equal([...modal().querySelectorAll('div')].filter(d => d.firstElementChild?.tagName === 'STRONG' && d.textContent.includes('SKU:')).length, 3,
     'the confirmation lists the three items');
-  assert.ok(conf.includes('Credit S$210.00 · Replacement S$120.00 · S$90.00 unused (non-refundable)'), conf);
+  assert.ok(conf.includes('Credit S$300.00 · Replacement S$120.00 · S$180.00 unused (non-refundable)'), conf);
   await confirmAs();
   const sent = callsOf('create_exchange_with_details');
   assert.equal(sent.length, 1, dangerText());
@@ -692,7 +867,7 @@ test('a plain line and two items of a bundle go in one exchange, their credit po
   assert.equal(sent[0].args.p_payload.notes, 'Box kept\nfor the customer');
 });
 
-test('more of an item than its bundle holds is refused before Confirm; fewer counts its share', async () => {
+test('more of an item than its bundle holds is refused before Confirm; fewer counts for as many', async () => {
   await openOnInvoice();
   await tickItem('li-ab2', 'XM A');        // the line holds 2 (two bundles)
   const qty = bundleBlock('li-ab2').querySelector('input[type="number"]');
@@ -705,14 +880,14 @@ test('more of an item than its bundle holds is refused before Confirm; fewer cou
   assert.ok(dangerText().includes('The bundle holds 2 of XM A.'), dangerText());
   assert.equal(document.querySelectorAll('.modal').length, 1, 'no confirmation opens');
   await setValue(qty, '1');
-  assert.ok(text().includes('Exchange credit (the lower of the two)S$75.00'), 'one of two counts its share');
+  assert.ok(text().includes("Returned, today's priceS$100.00"), 'one of two counts for one');
   await click(button('Add payment', modal()));
   await click(button('Complete Exchange'));
   await confirmAs();
   const sent = callsOf('create_exchange_with_details');
   assert.equal(sent.length, 1, dangerText());
   assert.deepEqual(sent[0].args.p_payload.returned, [{ invoice_item_id: 'li-ab2', product_id: 'p-a', quantity: 1 }]);
-  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 45, reference: '' }]);
+  assert.deepEqual(sent[0].args.p_payload.payments, [{ payment_method_id: 'm-cash', amount: 20, reference: '' }]);
 });
 
 test('an item exchanged before stays off; own beside third-party is refused before Confirm', async () => {

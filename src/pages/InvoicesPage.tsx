@@ -40,7 +40,7 @@ import { singaporeToday, invoiceDate, displayInvoiceDate, instalmentText, valida
   type InvoiceSortField, type SortDirection, invoiceListOutstanding, usedValueCodes,
   hasAtMostTwoDecimals, TWO_DECIMALS_MESSAGE, businessDateProblem, liveOnDay, canGiveFoc, canGiveFocOn, FOC_OWNER_ONLY_KINDS, canDeleteInvoice, canAddCustomer } from '../lib/invoices/business';
 import { APPROVAL_MESSAGES, loweredPaymentsTotal, paymentDropOf, refundWithinRole } from '../lib/permissions/approvals';
-import { copyMoneyRows, officeNoteLines, focCopyNote, priceOverrideCopyNote, promotionCopyNotes, exchangeCopyLabels, escapeHtml,
+import { copyMoneyRows, officeNoteLines, focCopyNote, priceOverrideCopyNote, promotionCopyNotes, exchangeCopyLabels, copyDiscountRows, escapeHtml,
   PRINT_NOTE_MAX, printedNote, exchangeNote, noteHtml } from '../lib/invoices/customerCopy';
 import { correctionFingerprint, REVIEW_AGAIN_MESSAGE } from '../lib/invoices/correctionReview';
 import { withRentalDueBack, blankDueBackHint, correctionRentalNote, RENTAL_FOLLOWS_HINT, correctionSpecialNote, SPECIAL_FOLLOWS_HINT } from '../lib/special/rentalFollows';
@@ -2903,7 +2903,7 @@ const InvoicesPage: React.FC = () => {
       }),
       totals: [
         ['Subtotal', `S$${Number(detail.subtotal ?? 0).toFixed(2)}`],
-        [exLabels.discountLabel, `-S$${Number(detail.discount_total ?? 0).toFixed(2)}`],
+        ...copyDiscountRows(detailExchange, detail, '-'),
         // 13 Nov 2026: each kind of wallet credit, an ASCII minus as on the
         // discount, and under it any of it refunded back into the wallet.
         ...(wallet?.lines ?? []).flatMap(l => [
@@ -3287,7 +3287,7 @@ const InvoicesPage: React.FC = () => {
           ${focTotal > 0 ? `<tr><td>Normal value</td><td class="r">S$${(Number(detail.subtotal) + focTotal).toFixed(2)}</td></tr>
           <tr><td>FOC (free of charge)</td><td class="r">−S$${focTotal.toFixed(2)}</td></tr>` : ''}
           <tr><td>Subtotal${focTotal > 0 ? ' (chargeable)' : ''}</td><td class="r">S$${Number(detail.subtotal).toFixed(2)}</td></tr>
-          <tr><td>${esc(exLabels.discountLabel)}</td><td class="r">−S$${Number(detail.discount_total).toFixed(2)}</td></tr>
+          ${copyDiscountRows(detailExchange, detail).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${esc(v)}</td></tr>`).join('')}
           ${ex && Number(ex.foc_waived ?? 0) > 0 ? `<tr><td>incl. FOC waived top-up</td><td class="r">−S$${Number(ex.foc_waived).toFixed(2)}</td></tr>` : ''}
           ${gstEnabled && gstRate > 0 ? `<tr><td>GST (${gstRate}%, incl.)</td><td class="r">S$${gstAmount.toFixed(2)}</td></tr>` : ''}
           ${walletRows}
@@ -5064,6 +5064,8 @@ const InvoicesPage: React.FC = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, color: 'var(--success)' }}><span>Exchange credit</span><span>− {money(Number(detailExchange.exchange_credit_applied ?? 0))}</span></div>
                   {Number(detailExchange.nonrefundable ?? 0) > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)' }}><span>Non-refundable difference</span><span>{money(Number(detailExchange.nonrefundable))}</span></div>}
                   {Number(detailExchange.foc_waived ?? 0) > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--success)' }}><span>FOC (waived top-up)</span><span>− {money(Number(detailExchange.foc_waived))}</span></div>}
+                  {/* 568: a manual discount given on the exchange. */}
+                  {Number((detail as any).manual_discount ?? 0) > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--success)' }}><span>Manual discount</span><span>− {money(Number((detail as any).manual_discount))}</span></div>}
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginTop: 2 }}><span>Net top-up paid</span><span>{money(Number(detailExchange.net_topup ?? 0))}</span></div>
                 </div>
                 <div style={{ color: 'var(--text-muted)', marginTop: 6 }}>Processed by {detailExchange.processed_by ?? '—'} · {detailExchange.processing_store ?? ''}</div>
@@ -5098,7 +5100,7 @@ const InvoicesPage: React.FC = () => {
                   return (
                     <div data-testid="invoice-wallet-totals" style={{ display: 'grid', gap: 2, minWidth: 230 }}>
                       {row('Subtotal', money(Number(detail.subtotal ?? 0)), true)}
-                      {row(labels.discountLabel, `−${money(Number(detail.discount_total ?? 0))}`, true)}
+                      {copyDiscountRows(detailExchange, detail).map(([k, v]) => <React.Fragment key={k}>{row(k, v, true)}</React.Fragment>)}
                       {w.lines.map(l => (
                         <React.Fragment key={l.label}>
                           <div data-testid="invoice-wallet-line">{row(l.label, `−${money(l.amount)}`, false)}</div>

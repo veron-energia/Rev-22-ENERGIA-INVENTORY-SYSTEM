@@ -1,4 +1,4 @@
-// What the Exchanges page asks before it sends an exchange (408, 424).
+// What the Exchanges page asks before it sends an exchange (408, 424, 568).
 //
 // Run: node --test scripts/exchanges/tests/rules.test.mjs
 import test from 'node:test';
@@ -8,6 +8,7 @@ import {
   exchangePaymentRowProblem, bundleQuoteFromRpc, affiliateHint, exchangeServerWords,
   creditPreviewFromRpc, productLinesCredit, componentCredit, creditBasisText,
   itemsCredit, itemPicksProblem, itemsProductType,
+  dueAfterDiscount, exchangeDiscountProblem, EXCHANGE_DISCOUNT_REASON_MAX,
   exchangeDay, displayDay, instalmentLabelFrom,
   saleDay, exchangeDateFloor, exchangeDateProblem, exchangeDateHint,
 } from '../../../src/lib/exchanges/rules.mjs';
@@ -48,12 +49,45 @@ test('nothing when nothing is due, never more than is due, a whole bundle exactl
   assert.equal(exchangePaymentProblem({ due: 160, received: 100, exact: true }),
     'This exchange needs exactly S$160.00 paid now (S$100.00 entered).');
   assert.equal(exchangePaymentProblem({ due: 160, received: 200, exact: true }),
-    'Payments (S$200.00) exceed the additional charge of S$160.00.');
+    'Payments (S$200.00) are more than the S$160.00 due.');
   // product and component exchanges: the whole charge is taken now too; an
   // instalment only labels it (no "balance stays owed")
   assert.equal(exchangePaymentProblem({ due: 20, received: 5, exact: false }),
-    'S$15.00 of the additional charge is not entered yet. The whole charge is taken now; an instalment only records how it is paid.');
+    'S$15.00 of the S$20.00 due is not entered yet. All of it is taken now; an instalment only records how it is paid.');
   assert.equal(exchangePaymentProblem({ due: 20, received: 20, exact: false }), null);
+});
+
+// ── 568 (the Owner, 24 Dec 2026): a manual discount on what is left to pay ─
+test('a manual discount comes off the additional charge, to the cent, never below nothing', () => {
+  assert.equal(dueAfterDiscount(297.8, 97.8), 200);
+  assert.equal(dueAfterDiscount(0.3, 0.1), 0.2);
+  assert.equal(dueAfterDiscount(20, 20), 0);
+  assert.equal(dueAfterDiscount(20, 30), 0, 'more than the charge is refused, never paid back');
+  assert.equal(dueAfterDiscount(20, -5), 20);
+  for (const none of ['', null, undefined, 0, 'x']) assert.equal(dueAfterDiscount(20, none), 20);
+  assert.equal(dueAfterDiscount(0, 5), 0);
+});
+
+test('a manual discount is never more than the charge, in whole cents, with an internal reason', () => {
+  const problem = (charge, discount, reason = 'Goodwill') => exchangeDiscountProblem({ charge, discount, reason });
+  assert.equal(problem(20, 5), null);
+  assert.equal(problem(20, 20), null, 'all of the charge');
+  assert.equal(problem(1131.35, 1131.35), null);
+  assert.equal(problem(20, 0.1 + 0.2), null, 'a cent figure that is not exact in binary');
+  // no discount: nothing to say, and no reason asked
+  for (const none of ['', null, undefined, 0, '0']) assert.equal(problem(20, none, ''), null);
+  // nothing is due: the page shows no discount and sends none
+  assert.equal(problem(0, 5, ''), null);
+  assert.equal(problem(20, 20.01), 'The manual discount (S$20.01) is more than the additional charge (S$20.00).');
+  assert.equal(problem(20, -1), 'The manual discount cannot be negative.');
+  assert.equal(problem(20, 1.005), 'Enter the manual discount in dollars and cents.');
+  assert.equal(problem(20, 'abc'), 'Enter the manual discount in dollars and cents.');
+  assert.equal(problem(20, 5, ''), 'Give the internal reason for this manual discount.');
+  assert.equal(problem(20, 5, '   '), 'Give the internal reason for this manual discount.');
+  assert.equal(problem(20, 5, null), 'Give the internal reason for this manual discount.');
+  assert.equal(EXCHANGE_DISCOUNT_REASON_MAX, 300, 'as on the invoice form');
+  assert.equal(problem(20, 5, 'a'.repeat(300)), null);
+  assert.equal(problem(20, 5, 'a'.repeat(301)), 'The reason for the manual discount can be at most 300 characters.');
 });
 
 test('every payment row with an amount has a method an exchange may use', () => {
@@ -83,9 +117,9 @@ test('the preview is read with every number a number', () => {
   assert.deepEqual(q, { problem: null, credit: 200, replacement: 360, topup: 160, nonrefundable: 0,
     todays_value: null, paid: null,
     returned: [{ product_id: 'p-a', name: 'A', quantity: 1 }], replacement_items: [] });
-  // 424: the two figures behind the credit
-  const q2 = bundleQuoteFromRpc({ problem: null, credit: '150', todays_value: '200.00', paid: 150, replacement: 360, topup: 210 });
-  assert.equal(q2.todays_value, 200); assert.equal(q2.paid, 150); assert.equal(q2.credit, 150);
+  // the bundle's price today (568: what it counts for), and what was paid
+  const q2 = bundleQuoteFromRpc({ problem: null, credit: '200', todays_value: '200.00', paid: 150, replacement: 360, topup: 160 });
+  assert.equal(q2.todays_value, 200); assert.equal(q2.paid, 150); assert.equal(q2.credit, 200);
   assert.equal(bundleQuoteFromRpc({ problem: 'Bundle "X" has ended' }).problem, 'Bundle "X" has ended');
 });
 
@@ -117,15 +151,15 @@ test('the affiliate line says what an exchange left empty is credited to', () =>
     'Original sale: Pat Referrer (no longer eligible), so left empty this exchange has no affiliate.');
 });
 
-// ── 424 ────────────────────────────────────────────────────────────────────
+// ── 424; 568: the credit is the price today ───────────────────────────────
 const PREVIEW = {
   lines: [
-    { invoice_item_id: 'li-a', line_kind: 'product', quantity: 1, todays: '100.00', paid: '75.00', credit: '75.00' },
+    { invoice_item_id: 'li-a', line_kind: 'product', quantity: 1, todays: '100.00', paid: '75.00', credit: '100.00' },
     { invoice_item_id: 'li-d', line_kind: 'product', quantity: 2, todays: 100, paid: 120, credit: 100 },
     { invoice_item_id: 'li-x', line_kind: 'product', quantity: 1, todays: null, paid: 50, credit: null },
-    { invoice_item_id: 'li-ab', line_kind: 'promotion', quantity: 1, todays: 200, paid: 150, credit: 150,
+    { invoice_item_id: 'li-ab', line_kind: 'promotion', quantity: 1, todays: 200, paid: 150, credit: 200,
       components: [{ product_id: 'p-a', quantity: 2, options: [
-        { quantity: 1, todays: 100, paid: 75, credit: 75 }, { quantity: 2, todays: 200, paid: 150, credit: 150 }] }] },
+        { quantity: 1, todays: 100, paid: 75, credit: 100 }, { quantity: 2, todays: 200, paid: 150, credit: 200 }] }] },
   ],
 };
 
@@ -133,46 +167,35 @@ test('the credit preview is read with every number a number, a missing price as 
   assert.equal(creditPreviewFromRpc(null), null);
   assert.equal(creditPreviewFromRpc({ problem: 'x' }), null);
   const p = creditPreviewFromRpc(PREVIEW);
-  assert.deepEqual(p.lines[0], { invoice_item_id: 'li-a', line_kind: 'product', quantity: 1, todays: 100, paid: 75, credit: 75, components: [] });
+  assert.deepEqual(p.lines[0], { invoice_item_id: 'li-a', line_kind: 'product', quantity: 1, todays: 100, paid: 75, credit: 100, components: [] });
   assert.equal(p.lines[2].credit, null);
-  assert.equal(p.lines[3].components[0].options[1].credit, 150);
+  assert.equal(p.lines[3].components[0].options[1].credit, 200);
 });
 
-test('the chosen lines count for the lower figure each; a line with no price stops it', () => {
+test('the chosen lines count for what the server says each does; a line with no price stops it', () => {
   const p = creditPreviewFromRpc(PREVIEW);
-  assert.deepEqual(productLinesCredit(p, ['li-a']), { todays: 100, paid: 75, credit: 75, missing: false });
-  assert.deepEqual(productLinesCredit(p, ['li-a', 'li-d']), { todays: 200, paid: 195, credit: 175, missing: false });
+  assert.deepEqual(productLinesCredit(p, ['li-a']), { todays: 100, paid: 75, credit: 100, missing: false });
+  assert.deepEqual(productLinesCredit(p, ['li-a', 'li-d']), { todays: 200, paid: 195, credit: 200, missing: false });
   assert.equal(productLinesCredit(p, ['li-a', 'li-x']).credit, null);
   assert.equal(productLinesCredit(p, ['li-a', 'li-x']).missing, true);
   assert.equal(productLinesCredit(null, ['li-a']).missing, true, 'no preview: nothing can be valued');
   assert.deepEqual(productLinesCredit(p, []), { todays: 0, paid: 0, credit: 0, missing: false });
-  assert.deepEqual(componentCredit(p, 'li-ab', 'p-a', 2), { todays: 200, paid: 150, credit: 150 });
+  assert.deepEqual(componentCredit(p, 'li-ab', 'p-a', 2), { todays: 200, paid: 150, credit: 200 });
   assert.equal(componentCredit(p, 'li-ab', 'p-a', 3), null);
   assert.equal(componentCredit(p, 'li-ab', 'p-z', 1), null);
 });
 
-test('the page says which figure counts', () => {
-  assert.equal(creditBasisText({ todays: 100, paid: 75, credit: 75 }),
-    "Counts for what was paid (S$75.00), which is less than today's price (S$100.00).");
-  assert.equal(creditBasisText({ todays: 80, paid: 100, credit: 80 }),
-    "Counts for today's price (S$80.00), which is less than what was paid (S$100.00).");
-  assert.equal(creditBasisText({ todays: 100, paid: 100, credit: 100 }),
-    "Counts for S$100.00: today's price and what was paid are the same.");
-  assert.equal(creditBasisText({ todays: 100, paid: 0, credit: 0 }), 'It was free, so it gives no credit.');
+test('568: the page says a returned item counts for its price today, whatever was paid', () => {
+  const today = 'Each returned item counts for its price today, also when it was discounted or free.';
+  assert.equal(creditBasisText({ todays: 100, paid: 75, credit: 100 }), today);
+  assert.equal(creditBasisText({ todays: 80, paid: 100, credit: 80 }), today);
+  assert.equal(creditBasisText({ todays: 100, paid: 0, credit: 100 }), today, 'a free item too');
+  // a whole bundle: its own price, not its items'
+  assert.equal(creditBasisText({ todays: 2048, paid: 994, credit: 2048 }, true),
+    'The returned bundle counts for its own price today, also when it was discounted or free.');
   assert.equal(creditBasisText({ todays: null, paid: 50, credit: null }), 'No price at this store, so it cannot be valued here.');
+  assert.equal(creditBasisText({ todays: null, paid: 50, credit: null }, true), 'No price at this store, so it cannot be valued here.');
   assert.equal(creditBasisText(null), '');
-  // one item of a bundle: its share of what the bundle was paid
-  assert.equal(creditBasisText({ todays: 100, paid: 50, credit: 50 }, true),
-    "Counts for its share of what the bundle was paid (S$50.00), which is less than today's price (S$100.00).");
-  assert.equal(creditBasisText({ todays: 100, paid: 200, credit: 100 }, true),
-    "Counts for today's price (S$100.00), which is less than its share of what the bundle was paid (S$200.00).");
-  // several lines: one cheaper today (100 paid, 60 today), one bought at less
-  // (50 paid, 100 today): each counts for its own lower figure, 110 in all
-  assert.equal(creditBasisText({ todays: 160, paid: 150, credit: 110 }),
-    'Each item counts for the lower of its own two figures: S$110.00 in all.');
-  assert.equal(creditBasisText({ todays: 100, paid: 100, credit: 100 }, true),
-    "Counts for S$100.00: today's price and its share of what the bundle was paid are the same.");
-  assert.equal(creditBasisText({ todays: 100, paid: 0, credit: 0 }, true), 'The bundle was free, so it gives no credit.');
 });
 
 test('an exchange is dated by its exchange date, else the Singapore day it was saved', () => {
@@ -231,14 +254,14 @@ test('424: an exchange is dated from the 1st of this month, never before the ori
 });
 
 // ── 455 (the Owner, 22 Oct 2026, "Both kinds, any mix") ───────────────────
-test('plain lines and items of bundles count together, each at the lower of its own figures', () => {
+test('plain lines and items of bundles count together, each for its price today', () => {
   const p = creditPreviewFromRpc(PREVIEW);
-  // li-a 75 (paid less), li-d 100 (cheaper today), and A x1 of the bundle 75
+  // li-a 100, li-d 100, and A x1 of the bundle 100
   assert.deepEqual(itemsCredit(p, ['li-a', 'li-d'], [{ invoice_item_id: 'li-ab', product_id: 'p-a', quantity: 1 }]),
-    { todays: 300, paid: 270, credit: 250, missing: false });
+    { todays: 300, paid: 270, credit: 300, missing: false });
   // items of a bundle alone, as componentCredit gives them
   assert.deepEqual(itemsCredit(p, [], [{ invoice_item_id: 'li-ab', product_id: 'p-a', quantity: 2 }]),
-    { todays: 200, paid: 150, credit: 150, missing: false });
+    { todays: 200, paid: 150, credit: 200, missing: false });
   // the same as productLinesCredit with no items of bundles
   assert.deepEqual(itemsCredit(p, ['li-a', 'li-d'], []), productLinesCredit(p, ['li-a', 'li-d']));
   // an item of a bundle with no figures (more than it holds, or not in it), or a line with no price

@@ -21,10 +21,11 @@
 --     of stock again (SALES-EXTRAS-M2).
 --   * An invoice with an affiliate can be exchanged, and the exchange carries
 --     that affiliate unless told otherwise (EXC-3).
--- 424 (the Owner, 9 Oct 2026, Q17): a returned bundle counts for the lower of
--- its value today and what was paid for it, so the bundle sold for S$150
--- (S$200 of products today) counts for S$150 here. The legacy
--- product_exchanges.affiliate_id column is gone.
+-- 568 (the Owner, 24 Dec 2026): a bundle counts for its own price today, both
+-- the one that comes back and the one that goes out: S$150 for the bundle of
+-- S$200 of products, S$300 for the one of S$360. (424, until then: the lower of
+-- its products' value and what was paid, against the products' value.)
+-- 424: the legacy product_exchanges.affiliate_id column is gone.
 -- Fixtures only (made-up names, +6591400xxx phones, @sig.invalid emails).
 -- Disposable database only; everything is rolled back.
 begin;
@@ -92,7 +93,7 @@ begin
   perform set_product_prices(st, pd, 50, 50, 'available');
   perform set_product_prices(st, pe, 30, 30, 'available');
   perform set_product_prices(st, pf, 1000, 1000, 'available');
-  -- bundles of products: A+B (regular 200), C (120), C x3 (360)
+  -- bundles of products: A+B at 150 (products 200), C at 110 (120), C x3 at 300 (360)
   insert into promotions(name, code, fixed_price) values ('XM Bundle AB', 'XMAB', 150) returning id into pra;
   insert into promotion_items(promotion_id, item_type, product_id, quantity) values (pra, 'product', pa, 1), (pra, 'product', pb, 1);
   insert into promotions(name, code, fixed_price) values ('XM Bundle C', 'XMC1', 110) returning id into prb;
@@ -180,13 +181,13 @@ begin
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 150)), gen_random_uuid());
   select id into li from invoice_items where invoice_id = inv and line_kind = 'promotion';
   res := exchange_bundle_preview(inv, st, li, prc);
-  -- 424: paid S$150 for S$200 of products today, so it counts for S$150
-  if res->>'problem' is not null or (res->>'credit')::numeric <> 150 or (res->>'replacement')::numeric <> 360
-     or (res->>'topup')::numeric <> 210 or (res->>'nonrefundable')::numeric <> 0
-     or (res->>'todays_value')::numeric <> 200 or (res->>'paid')::numeric <> 150
+  -- 568: each bundle at its own price today, S$150 and S$300
+  if res->>'problem' is not null or (res->>'credit')::numeric <> 150 or (res->>'replacement')::numeric <> 300
+     or (res->>'topup')::numeric <> 150 or (res->>'nonrefundable')::numeric <> 0
+     or (res->>'todays_value')::numeric <> 150 or (res->>'paid')::numeric <> 150
      or jsonb_array_length(res->'returned') <> 2 or jsonb_array_length(res->'replacement_items') <> 1
      or (res->'replacement_items'->0->>'quantity')::int <> 3 then
-    raise exception 'FAIL 3: the preview is not credit 150 (today 200, paid 150), replacement 360, top-up 210: %', res; end if;
+    raise exception 'FAIL 3: the preview is not credit 150 (today 150, paid 150), replacement 300, top-up 150: %', res; end if;
   begin
     perform create_exchange_with_details('bundle', jsonb_build_object(
       'original_invoice_id', inv, 'processing_store_id', st, 'original_invoice_item_id', li, 'new_promotion_id', prc,
@@ -194,7 +195,7 @@ begin
       'reason', 'Bigger bundle', 'served_by', staff));
     raise exception 'FAIL 3: a short payment on a dearer bundle was accepted';
   exception when others then
-    if sqlerrm not like '%needs exactly S$210.00 paid now: S$10.00 was entered%' then raise; end if;
+    if sqlerrm not like '%needs exactly S$150.00 paid now: S$10.00 was entered%' then raise; end if;
   end;
   begin
     perform create_exchange_with_details('bundle', jsonb_build_object(
@@ -202,34 +203,37 @@ begin
       'reason', 'Bigger bundle', 'served_by', staff));
     raise exception 'FAIL 3: a dearer bundle was swapped with nothing paid';
   exception when others then
-    if sqlerrm not like '%needs exactly S$210.00 paid now: S$0.00 was entered%' then raise; end if;
+    if sqlerrm not like '%needs exactly S$150.00 paid now: S$0.00 was entered%' then raise; end if;
   end;
   q0 := pg_temp.q(st, pc); q1 := pg_temp.q(st, pa);
   res := create_exchange_with_details('bundle', jsonb_build_object(
     'original_invoice_id', inv, 'processing_store_id', st, 'original_invoice_item_id', li, 'new_promotion_id', prc,
-    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 210)),
+    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 150)),
     'reason', 'Bigger bundle', 'served_by', staff));
   ex := (res->>'id')::uuid;
   perform pg_temp.settle();
   select id into exinv from invoices where exchange_id = ex and is_exchange;
-  if (select topup_amount from product_exchanges where id = ex) <> 210
+  if (select topup_amount from product_exchanges where id = ex) <> 150
      or (select returned_credit_total from product_exchanges where id = ex) <> 150
-     or (select coalesce(sum(amount), 0) from product_exchange_payments where exchange_id = ex) <> 210
+     or (select coalesce(sum(amount), 0) from product_exchange_payments where exchange_id = ex) <> 150
      or (select status::text from invoices where id = exinv) <> 'paid'
      or pg_temp.q(st, pc) <> q0 - 3 or pg_temp.q(st, pa) <> q1 + 1 then
-    raise exception 'FAIL 3: the exact top-up swap did not record 210 paid on a credit of 150, C -3 and A +1'; end if;
-  -- 424: the returned items record their part of the credit, not today's price
-  if (select sum(line_total) from product_exchange_items where exchange_id = ex and direction = 'returned') <> 150 then
-    raise exception 'FAIL 3: the returned items record %, not the 150 credit',
-      (select sum(line_total) from product_exchange_items where exchange_id = ex and direction = 'returned'); end if;
+    raise exception 'FAIL 3: the exact top-up swap did not record 150 paid on a credit of 150, C -3 and A +1'; end if;
+  -- the items record their part of their bundle's price: the returned ones the
+  -- credit, the new ones (568) the new bundle's S$300, not their own S$360
+  if (select sum(line_total) from product_exchange_items where exchange_id = ex and direction = 'returned') <> 150
+     or (select sum(line_total) from product_exchange_items where exchange_id = ex and direction = 'replacement') <> 300 then
+    raise exception 'FAIL 3: the items record % returned and % given, not 150 and 300',
+      (select sum(line_total) from product_exchange_items where exchange_id = ex and direction = 'returned'),
+      (select sum(line_total) from product_exchange_items where exchange_id = ex and direction = 'replacement'); end if;
 
   -- ════ 4. A cheaper bundle: no payment, the rest is unused value ═════════════
   inv := create_invoice(st, cust, null, jsonb_build_array(jsonb_build_object('kind', 'promotion', 'promotion_id', pra, 'quantity', 1)), 0, null, null, null);
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 150)), gen_random_uuid());
   select id into li from invoice_items where invoice_id = inv and line_kind = 'promotion';
-  -- 424: it counts for the S$150 paid, so S$30 is left unused by bundle C (S$120 of products today)
-  if (exchange_bundle_preview(inv, st, li, prb)->>'nonrefundable')::numeric <> 30 then
-    raise exception 'FAIL 4: the preview does not show the 30 of unused value'; end if;
+  -- 568: S$150 today, so S$40 is left unused by bundle C at S$110
+  if (exchange_bundle_preview(inv, st, li, prb)->>'nonrefundable')::numeric <> 40 then
+    raise exception 'FAIL 4: the preview does not show the 40 of unused value'; end if;
   begin
     perform create_exchange_with_details('bundle', jsonb_build_object(
       'original_invoice_id', inv, 'processing_store_id', st, 'original_invoice_item_id', li, 'new_promotion_id', prb,
@@ -243,7 +247,7 @@ begin
     'original_invoice_id', inv, 'processing_store_id', st, 'original_invoice_item_id', li, 'new_promotion_id', prb,
     'reason', 'Smaller bundle', 'served_by', staff));
   perform pg_temp.settle();
-  if (select nonrefundable_amount from product_exchanges where id = (res->>'id')::uuid) <> 30 then
+  if (select nonrefundable_amount from product_exchanges where id = (res->>'id')::uuid) <> 40 then
     raise exception 'FAIL 4: the unused value was not recorded'; end if;
 
   -- ════ 5. Swaps that cannot be done completely are refused, before and at Confirm

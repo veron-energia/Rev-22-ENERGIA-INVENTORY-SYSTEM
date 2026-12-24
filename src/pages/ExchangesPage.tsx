@@ -4,9 +4,10 @@ import { singaporeToday } from '../lib/invoices/business';
 import { exchangePaymentMethods, bundleLineBlock, componentsExchanged, exchangePaymentProblem,
          exchangePaymentRowProblem, bundleQuoteFromRpc, affiliateHint, type BundleQuote,
          creditPreviewFromRpc, previewLine, componentCredit, creditBasisText,
-         exchangeDay, displayDay, instalmentLabelFrom, type CreditPreview, type CreditFigures,
+         exchangeDay, displayDay, instalmentLabelFrom, type CreditPreview,
          saleDay, exchangeDateFloor, exchangeDateProblem, exchangeDateHint,
-         itemsCredit, itemPicksProblem, itemsProductType, type ItemPick, exchangeServerWords } from '../lib/exchanges/rules.mjs';
+         itemsCredit, itemPicksProblem, itemsProductType, type ItemPick, exchangeServerWords,
+         dueAfterDiscount, exchangeDiscountProblem, EXCHANGE_DISCOUNT_REASON_MAX } from '../lib/exchanges/rules.mjs';
 import { printA5Document, esc as printEsc, type PrintTotal } from '../lib/printDoc';
 import { promotionOnSale } from '../lib/promotions/status.mjs';
 import { isService } from '../lib/stock/stockPages';
@@ -18,6 +19,8 @@ import { Modal } from '../components/ui';
 import { RefreshCw, Plus, ArrowLeftRight, Trash2, Eye, Printer, FileText } from 'lucide-react';
 import { ExcelExportButton } from '../components/ExcelExport';
 import { SearchSelect } from '../components/SearchSelect';
+// How Served by and the original sale look: without it they had no styling until the Invoices page had been opened.
+import '../components/invoices/invoice-controls.css';
 
 const money = (n: number) => `S$${Number(n).toFixed(2)}`;
 
@@ -125,6 +128,9 @@ const ExchangesPage: React.FC = () => {
   const [returnIds, setReturnIds] = useState<string[]>([]);
   const [repl, setRepl] = useState<{ product_id: string; quantity: number }[]>([{ product_id: '', quantity: 1 }]);
   const [pays, setPays] = useState<{ payment_method_id: string; amount: number; reference: string; instalment?: InstalmentPortion }[]>([]);
+  /** 568: a manual discount on the additional charge, and why (internal). */
+  const [discount, setDiscount] = useState(0);
+  const [discountReason, setDiscountReason] = useState('');
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   // ---- who handled THIS exchange, kept apart from who served the original ----
@@ -179,9 +185,9 @@ const ExchangesPage: React.FC = () => {
   }, [mode, invoice, effectiveStore, bundleLineId, newPromoId]);
 
   // ---- What the returned items count for (424): the server's own figures ----
-  // exchange_credit_preview works out, for each line, today's price, what the
-  // customer paid and the lower of the two, which is the credit the exchange
-  // itself gives. Without it nothing can be valued, so Confirm is refused.
+  // exchange_credit_preview works out what each line counts for at this store:
+  // its price today (568), which is the credit the exchange itself gives.
+  // Without it nothing can be valued, so Confirm is refused.
   const [creditPreview, setCreditPreview] = useState<CreditPreview | null>(null);
   const [creditPreviewState, setCreditPreviewState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const creditSeq = useRef(0);
@@ -207,6 +213,7 @@ const ExchangesPage: React.FC = () => {
     setStore(isStaff && myStores.length === 1
       ? (myStores[0]?.store_id ?? assignedStoreId ?? '') : ''); setInvSearch(''); setInvoice(null); setInvItems([]);
     setEligMsg(null); setReturnIds([]); setRepl([{ product_id: '', quantity: 1 }]); setPays([]); setReason(''); setNotes(''); setErr(null);
+    setDiscount(0); setDiscountReason('');
     setMode('items'); setBundleLineId(''); setNewPromoId(''); setPicks([]); setLineComps({});
     setExStaff([]); setExAffiliate(''); setExRaisedBy(''); setExDate(singaporeToday());
     setOriginalContext(null); setInvoiceCustomer(null); setCustomerUnavailable(false);
@@ -262,6 +269,7 @@ const ExchangesPage: React.FC = () => {
     setInvoiceCustomer(null); setCustomerUnavailable(false); setOriginalContext(null);
     setBundleLineId(''); setPicks([]); setLineComps({});
     setExStaff([]); setExAffiliate(''); setExRaisedBy(''); setPays([]);
+    setDiscount(0); setDiscountReason('');
     setExDate(singaporeToday());
     const q = invSearch.trim();
     if (!q) return;
@@ -309,16 +317,15 @@ const ExchangesPage: React.FC = () => {
       ? prev.filter(p => !(p.invoice_item_id === lineId && p.product_id === productId))
       : [...prev, { invoice_item_id: lineId, product_id: productId, quantity: held }]);
 
-  // bundle valuation (uses promotion regular totals — computed server-side; show best-effort here)
   const promoName = (id: string) => promotions.find(p => p.id === id)?.name ?? '—';
   // 455: one product type for everything ticked, plain lines and bundle items.
   const returnedType = useMemo(() => itemsProductType(
     [...returnedItems.map(i => i.product_id ?? ''), ...picks.map(p => p.product_id)],
     id => products.find(p => p.id === id)?.product_type), [returnedItems, picks, products]);
 
-  // 424 (the Owner, Q17): each returned item counts for the lower of today's
-  // price and what was paid for it (for a bundle item, its share of what the
-  // bundle was paid; the server's preview). 455: pooled across every item.
+  // 568 (the Owner, 24 Dec 2026): each returned item counts for its price
+  // today, also when it was discounted or free (the server's preview). 455:
+  // pooled across every item.
   const itemsFig = useMemo(() => itemsCredit(creditPreview, returnIds, picks), [creditPreview, returnIds, picks]);
   const creditTotal = itemsFig.credit ?? 0;
 
@@ -328,21 +335,32 @@ const ExchangesPage: React.FC = () => {
   }, 0), [replLines, effectiveStore, prices]);
 
   const paySum = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const modeFig: CreditFigures = { todays: itemsFig.todays, paid: itemsFig.paid, credit: itemsFig.credit };
-  const modeCredit = creditTotal;
-  // Only items of bundles ticked: what was paid is their share of the bundle's price.
-  const shareOnly = picks.length > 0 && returnIds.length === 0;
-  const compTopup = mode === 'bundle' ? 0 : Math.max(0, +(replTotal - modeCredit).toFixed(2));
+  const compTopup = mode === 'bundle' ? 0 : Math.max(0, +(replTotal - creditTotal).toFixed(2));
   // An instalment is a label on money that has arrived, so its amount is
   // received money like any other and needs no separate coverage figure.
   const receivedNow = pays.reduce((a, p) => a + (Number(p.amount) || 0), 0);
-  const compNonref = mode === 'bundle' ? 0 : Math.max(0, +(modeCredit - replTotal).toFixed(2));
-  // What this exchange charges now: the whole bundle's top-up comes from the
-  // server's preview; an Items exchange is priced here.
-  const due = mode === 'bundle'
+  const compNonref = mode === 'bundle' ? 0 : Math.max(0, +(creditTotal - replTotal).toFixed(2));
+  // The additional charge: the whole bundle's comes from the server's preview;
+  // an Items exchange is priced here.
+  const charge = mode === 'bundle'
     ? (bundleQuote && !bundleQuote.problem ? bundleQuote.topup : 0)
     : compTopup;
+  // 568: a manual discount comes off it, so it counts only while there is a
+  // charge; what is left is what this exchange takes now.
+  const discounted = charge > 0 && discount > 0;
+  const due = discounted ? dueAfterDiscount(charge, discount) : charge;
   const selectedBundleLine = bundleLines.find(b => b.id === bundleLineId) ?? null;
+  /** 568: under either valuation, once a discount is typed in: the discount and what is left. */
+  const discountRows = discounted && (<>
+    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Manual discount</span><span>−{money(discount)}</span></div>
+    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>To pay now</span><strong style={{ color: 'var(--primary)' }}>{money(due)}</strong></div>
+  </>);
+  /** The confirm box's line: the credit, the replacement, any discount, and what is paid. */
+  const outcome = (credit: number, replacement: number, unused: number) => (<>
+    Credit {money(credit)} · Replacement {money(replacement)}{discounted ? ` · Manual discount −${money(discount)}` : ''} ·{' '}
+    <strong>{due > 0 ? `${money(due)} paid now` : discounted ? 'nothing to pay'
+      : unused > 0 ? `${money(unused)} unused (non-refundable)` : 'even exchange'}</strong>
+  </>);
 
   // replacement products must match returned type (own/third)
   const replCandidates = products.filter(p => !isService(p) && (returnedType && returnedType !== 'MIXED' ? p.product_type === returnedType : true));
@@ -388,6 +406,9 @@ const ExchangesPage: React.FC = () => {
         return 'A whole-bundle exchange is paid in full now: choose a payment method, not an instalment.';
       }
     }
+    // 568: a discount is never more than the additional charge, and has a reason.
+    { const dp = exchangeDiscountProblem({ charge, discount, reason: discountReason });
+      if (dp) return dp; }
     // Only what is due is sent (nothing when nothing is due): every amount
     // with a method (a row left on "— Method —" would count here but never be
     // sent), never a wallet method, never more than is due, and for a whole
@@ -442,6 +463,8 @@ const ExchangesPage: React.FC = () => {
       payments: payPayload,
       arrangements: [],
       instalment,
+      manual_discount: discounted ? discount : 0,
+      manual_discount_reason: discounted ? discountReason.trim() : null,
       reason: reason.trim() || null, notes: notes.trim() || null,
       served_by: exStaff,
       // "None" is a decision, not an absence: it is sent explicitly so the
@@ -475,6 +498,8 @@ const ExchangesPage: React.FC = () => {
   // ---- Detail view ----
   const [detail, setDetail] = useState<ProductExchange | null>(null);
   const [detailItems, setDetailItems] = useState<ProductExchangeItem[]>([]);
+  /** 568: the manual discount on the open exchange. */
+  const detailDiscount = Number(detail?.manual_discount ?? 0);
   // 455: what the printed exchange says besides its rows: the original
   // invoice's number, the payments taken, and who raised and saved it.
   const [detailOrigNo, setDetailOrigNo] = useState<string | null>(null);
@@ -533,7 +558,9 @@ const ExchangesPage: React.FC = () => {
       { label: 'Returned value (credit)', value: money(detail.returned_credit_total) },
       { label: 'Replacement total', value: money(detail.replacement_total) },
       ...(Number(d.foc_amount ?? 0) > 0 ? [{ label: 'FOC waived', value: `−${money(d.foc_amount)}` }] : []),
-      Number(detail.topup_amount) > 0 ? { label: 'Additional charge', value: money(detail.topup_amount), grand: true }
+      // 568: the amount only; why it was given is internal, as on an invoice.
+      ...(detailDiscount > 0 ? [{ label: 'Discount', value: `−${money(detailDiscount)}` }] : []),
+      Number(detail.topup_amount) > 0 || detailDiscount > 0 ? { label: 'Additional charge', value: money(detail.topup_amount), grand: true }
         : Number(detail.nonrefundable_amount) > 0 ? { label: 'Unused value (non-refundable)', value: money(detail.nonrefundable_amount), grand: true }
         : { label: 'Even exchange', value: money(0), grand: true },
     ];
@@ -614,7 +641,9 @@ const ExchangesPage: React.FC = () => {
                     <td style={{ fontSize: 12.5 }}>{sName(e.processing_store_id)}</td>
                     <td style={{ textAlign: 'right' }}>{money(e.returned_credit_total)}</td>
                     <td style={{ textAlign: 'right' }}>{money(e.replacement_total)}</td>
-                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{e.topup_amount > 0 ? money(e.topup_amount) : '—'}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{e.topup_amount > 0 ? money(e.topup_amount) : '—'}
+                      {Number(e.manual_discount ?? 0) > 0 && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--text-muted)' }}>after {money(Number(e.manual_discount))} discount</div>}
+                    </td>
                     <td style={{ textAlign: 'right', color: e.nonrefundable_amount > 0 ? 'var(--danger)' : 'inherit' }}>{e.nonrefundable_amount > 0 ? money(e.nonrefundable_amount) : '—'}</td>
                     <td><button className="btn btn-secondary btn-sm" onClick={() => openDetail(e)}><Eye size={13} /></button></td>
                   </tr>
@@ -666,7 +695,7 @@ const ExchangesPage: React.FC = () => {
                 <div style={{ display: 'flex', gap: 6 }}>
                   {([['items', 'Items'], ['bundle', 'Whole bundle']] as const).map(([v, lbl]) => (
                     <button key={v} type="button" className={`btn btn-sm ${mode === v ? 'btn-primary' : 'btn-secondary'}`}
-                      onClick={() => { setMode(v); setReturnIds([]); setPicks([]); setBundleLineId(''); setNewPromoId(''); setPays([]); }}>{lbl}</button>
+                      onClick={() => { setMode(v); setReturnIds([]); setPicks([]); setBundleLineId(''); setNewPromoId(''); setPays([]); setDiscount(0); setDiscountReason(''); }}>{lbl}</button>
                   ))}
                 </div>
 
@@ -686,7 +715,7 @@ const ExchangesPage: React.FC = () => {
                             {!already && previewLine(creditPreview, i.id) && (() => {
                               const f = previewLine(creditPreview, i.id)!;
                               return <span className="muted" style={{ marginLeft: 6, fontSize: 12 }}>
-                                paid {f.paid === null ? '—' : money(f.paid)} · today {f.todays === null ? 'no price here' : money(f.todays)}
+                                {f.todays === null ? 'no price here' : `today ${money(f.todays)}`}
                               </span>;
                             })()}
                           </span>
@@ -713,7 +742,7 @@ const ExchangesPage: React.FC = () => {
                                     onChange={() => togglePick(b.id, c.product_id, c.quantity)} />
                                   <span>{pName(c.product_id)} (×{c.quantity} in bundle){already ? ' (already exchanged)' : ''}
                                     {f && <span className="muted" style={{ marginLeft: 6, fontSize: 12 }}>
-                                      {pick && pick.quantity !== c.quantity ? `×${pick.quantity}: ` : ''}its share paid {f.paid === null ? '—' : money(f.paid)} · today {f.todays === null ? 'no price here' : money(f.todays)}
+                                      {pick && pick.quantity !== c.quantity ? `×${pick.quantity}: ` : ''}{f.todays === null ? 'no price here' : `today ${money(f.todays)}`}
                                     </span>}
                                   </span>
                                 </label>
@@ -783,19 +812,15 @@ const ExchangesPage: React.FC = () => {
                         ? <div className="alert alert-danger" style={{ marginBottom: 0 }}><span>⚠</span><div>{bundleQuote.problem}</div></div>
                         : (
                           <div style={{ background: 'var(--surface-2)', borderRadius: 'var(--radius-sm)', padding: 12, fontSize: 13 }}>
-                            {bundleQuote.todays_value !== null && bundleQuote.paid !== null && (<>
-                              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Returned bundle, today's value</span><span>{money(bundleQuote.todays_value)}</span></div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Returned bundle, what was paid</span><span>{money(bundleQuote.paid)}</span></div>
-                            </>)}
-                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Exchange credit (the lower of the two)</span><strong>{money(bundleQuote.credit)}</strong></div>
-                            {bundleQuote.todays_value !== null && bundleQuote.paid !== null && (
-                              <div className="muted" style={{ fontSize: 12 }}>{creditBasisText({ todays: bundleQuote.todays_value, paid: bundleQuote.paid, credit: bundleQuote.credit })}</div>)}
-                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Replacement bundle</span><strong>{money(bundleQuote.replacement)}</strong></div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Returned bundle, today's price</span><strong>{money(bundleQuote.credit)}</strong></div>
+                            <div className="muted" style={{ fontSize: 12 }}>{creditBasisText({ todays: bundleQuote.todays_value, paid: bundleQuote.paid, credit: bundleQuote.credit }, true)}</div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Replacement bundle, today's price</span><strong>{money(bundleQuote.replacement)}</strong></div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6 }}>
                               {bundleQuote.topup > 0 ? <><span>Additional charge (paid in full now)</span><strong style={{ color: 'var(--primary)' }}>{money(bundleQuote.topup)}</strong></>
                                 : bundleQuote.nonrefundable > 0 ? <><span>Unused value (non-refundable)</span><strong style={{ color: 'var(--danger)' }}>{money(bundleQuote.nonrefundable)}</strong></>
                                 : <><span>Even exchange</span><strong>{money(0)}</strong></>}
                             </div>
+                            {discountRows}
                             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.6 }}>
                               <div>Back to stock: {bundleQuote.returned.map(x => `${x.name} ×${x.quantity}`).join(', ') || '—'}</div>
                               <div>Out of stock: {bundleQuote.replacement_items.map(x => `${x.name} ×${x.quantity}`).join(', ') || '—'}</div>
@@ -837,22 +862,37 @@ const ExchangesPage: React.FC = () => {
                 <div style={{ background: 'var(--surface-2)', borderRadius: 'var(--radius-sm)', padding: 12, fontSize: 13 }}>
                   {creditPreviewState === 'loading' && <div className="muted">Working out what the returned items count for…</div>}
                   {creditPreviewState === 'failed' && <div style={{ color: 'var(--danger)' }}>What the returned items count for could not be worked out. Refresh the page and try again.</div>}
-                  {creditPreviewState === 'ready' && modeFig.credit !== null && ticked > 0 && (<>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Returned, today's price</span><span>{money(modeFig.todays ?? 0)}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{shareOnly ? 'Returned, its share of what the bundle was paid'
-                      : picks.length > 0 ? 'Returned, what was paid (a bundle item: its share)' : 'Returned, what was paid'}</span><span>{money(modeFig.paid ?? 0)}</span></div>
-                  </>)}
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Exchange credit (the lower of the two)</span><strong>{money(modeCredit)}</strong></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Returned, today's price</span><strong>{money(creditTotal)}</strong></div>
                   {creditPreviewState === 'ready' && ticked > 0 && (
-                    <div className="muted" style={{ fontSize: 12 }}>{creditBasisText(modeFig, shareOnly)}</div>)}
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Replacement total</span><strong>{money(replTotal)}</strong></div>
+                    <div className="muted" style={{ fontSize: 12 }}>{creditBasisText(itemsFig)}</div>)}
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Replacement, today's price</span><strong>{money(replTotal)}</strong></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6 }}>
                     {compTopup > 0 ? <><span>Additional charge</span><strong style={{ color: 'var(--primary)' }}>{money(compTopup)}</strong></>
                       : compNonref > 0 ? <><span>Unused value (non-refundable)</span><strong style={{ color: 'var(--danger)' }}>{money(compNonref)}</strong></>
                       : <><span>Even exchange</span><strong>{money(0)}</strong></>}
                   </div>
+                  {discountRows}
                 </div>
                 )}
+
+                {/* 568 (the Owner, 24 Dec 2026): a manual discount on what is left
+                    to pay, with an internal reason, as on the invoice form. */}
+                {charge > 0 && (
+                  <div className="form-group exchange-discount">
+                    <label htmlFor="exchange-discount">Manual Discount (S$)</label>
+                    <input id="exchange-discount" type="number" min={0} max={charge} step={0.01} value={discount || ''} placeholder="0.00"
+                      onChange={e => setDiscount(+e.target.value)} />
+                    <small>Optional. It comes off the additional charge, up to all of it ({money(charge)}).</small>
+                    {discounted && (
+                      <div style={{ marginTop: 8 }}>
+                        <label htmlFor="exchange-discount-reason">Manual discount reason *</label>
+                        <input id="exchange-discount-reason" value={discountReason} maxLength={EXCHANGE_DISCOUNT_REASON_MAX} aria-required
+                          placeholder="Internal — why this discount was given" onChange={e => setDiscountReason(e.target.value)} />
+                        <small>Kept on the record for staff. Never printed or sent to the customer.</small>
+                      </div>)}
+                  </div>
+                )}
+
                 {due > 0 && (
                   <div className="form-group">
                     <label>Additional payment ({money(due)} due) — {mode === 'bundle'
@@ -885,18 +925,10 @@ const ExchangesPage: React.FC = () => {
                           error={portionProblem(p.instalment, p.amount || 0)} />
                       ) : null)}
                       <button className="btn btn-secondary btn-sm" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => setPays(ps => [...ps, { payment_method_id: payMethods[0]?.id ?? '', amount: +(due - paySum).toFixed(2) > 0 ? +(due - paySum).toFixed(2) : 0, reference: '' }])}><Plus size={13} /> Add payment</button>
-                      {mode === 'bundle' && (
-                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                          <div>Additional charge: <strong>{money(due)}</strong></div>
-                          <div>Received now: <strong style={{ color: Math.abs(receivedNow - due) < 0.005 ? 'var(--success)' : 'var(--accent)' }}>{money(receivedNow)}</strong></div>
-                        </div>
-                      )}
-                      {mode !== 'bundle' && (
-                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-                          <div>Additional charge: <strong>{money(compTopup)}</strong></div>
-                          <div>Received now: <strong style={{ color: Math.abs(receivedNow - compTopup) < 0.005 ? 'var(--success)' : 'var(--accent)' }}>{money(receivedNow)}</strong></div>
-                        </div>
-                      )}
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+                        <div>{discounted ? 'To pay after the discount' : 'Additional charge'}: <strong>{money(due)}</strong></div>
+                        <div>Received now: <strong style={{ color: Math.abs(receivedNow - due) < 0.005 ? 'var(--success)' : 'var(--accent)' }}>{money(receivedNow)}</strong></div>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1023,12 +1055,7 @@ const ExchangesPage: React.FC = () => {
                     <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{(lineComps[bundleLineId] ?? []).map(cp => `${pName(cp.product_id)} ×${cp.quantity}`).join(', ')}</div>
                     <div style={{ marginTop: 2 }}>→ replacing with: <strong>{promoName(newPromoId)}</strong></div>
                     {bundleQuote && !bundleQuote.problem && (
-                      <div style={{ marginTop: 4 }}>
-                        Credit {money(bundleQuote.credit)} · Replacement {money(bundleQuote.replacement)} ·{' '}
-                        <strong>{bundleQuote.topup > 0 ? `${money(bundleQuote.topup)} paid now`
-                          : bundleQuote.nonrefundable > 0 ? `${money(bundleQuote.nonrefundable)} unused (non-refundable)`
-                          : 'even exchange'}</strong>
-                      </div>
+                      <div style={{ marginTop: 4 }}>{outcome(bundleQuote.credit, bundleQuote.replacement, bundleQuote.nonrefundable)}</div>
                     )}
                   </div>
                 )}
@@ -1036,11 +1063,7 @@ const ExchangesPage: React.FC = () => {
                   <div style={{ fontSize: 13 }}>{exchangeDateHint(exDate, singaporeToday())}</div>
                 )}
                 {mode !== 'bundle' && (
-                  <div style={{ fontSize: 13 }}>
-                    Credit {money(modeCredit)} · Replacement {money(replTotal)} ·{' '}
-                    <strong>{compTopup > 0 ? `${money(compTopup)} paid now`
-                      : compNonref > 0 ? `${money(compNonref)} unused (non-refundable)` : 'even exchange'}</strong>
-                  </div>
+                  <div style={{ fontSize: 13 }}>{outcome(creditTotal, replTotal, compNonref)}</div>
                 )}
               </div>
             </div>
@@ -1081,6 +1104,12 @@ const ExchangesPage: React.FC = () => {
             <div style={{ background: 'var(--surface-2)', borderRadius: 'var(--radius-sm)', padding: 12, fontSize: 13 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Credit</span><span>{money(detail.returned_credit_total)}</span></div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Replacement</span><span>{money(detail.replacement_total)}</span></div>
+              {detailDiscount > 0 && (<>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Manual discount</span><span>−{money(detailDiscount)}</span></div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Internal reason: {detail.manual_discount_reason}</div>
+                {!(detail.topup_amount > 0) && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Additional charge</span><strong>{money(0)}</strong></div>)}
+              </>)}
               {detail.topup_amount > 0 && (<>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Additional charge</span><strong>{money(detail.topup_amount)}</strong></div>

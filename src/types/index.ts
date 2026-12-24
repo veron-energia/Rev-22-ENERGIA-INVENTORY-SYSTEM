@@ -842,6 +842,8 @@ export interface ProductExchange {
   id: string; exchange_no: string; original_invoice_id: string; customer_id: string;
   processing_store_id: string; affiliate_id: string | null;
   returned_credit_total: number; replacement_total: number; topup_amount: number; nonrefundable_amount: number;
+  /** 568: taken off the additional charge by hand (topup_amount is what was left to pay), and why (internal). */
+  manual_discount?: number; manual_discount_reason?: string | null;
   status: string; reason: string | null; notes: string | null; created_by: string | null; created_at: string; locked_at: string | null;
 }
 export interface ProductExchangeItem {

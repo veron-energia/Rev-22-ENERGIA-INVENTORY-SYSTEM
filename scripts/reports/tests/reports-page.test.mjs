@@ -563,6 +563,25 @@ test('424: Exchange Invoices shows, exports and sorts by the exchange date, so a
     'the later exchange date comes first, though EX-0003 was saved later');
 });
 
+test('568: Exchange Invoices lists and exports a manual discount beside what was left to pay', async () => {
+  const fixture = makeFixture();
+  Object.assign(fixture.exchanges[0], { returned_credit: 120, replacement_total: 150, manual_discount: 12, topup_amount: 18 });
+  fixture.exchanges.push({ exchange_id: 'ex-5', exchange_no: 'EX-0005', invoice_no: 'INV-2026-0005', store_name: 'North Store', customer_name: 'Customer 02',
+    created_at: '2026-08-17T03:00:00Z', returned_credit: 100, replacement_total: 120, manual_discount: 20, topup_amount: 0, nonrefundable_amount: 0, is_foc: false, foc_amount: 0 });
+  await mount({ fixture });
+  await selectTab('Exchange Invoices');
+  const { headers } = tables()[0];
+  const cells = Object.fromEntries(dataRows(0).map(r => [r[0], ['Credit', 'Replacement', 'Discount', 'Top-up'].map(h => r[headers.indexOf(h)])]));
+  assert.deepEqual(cells['EX-0001'], ['S$120.00', 'S$150.00', 'S$12.00', 'S$18.00']);
+  assert.deepEqual(cells['EX-0005'], ['S$100.00', 'S$120.00', 'S$20.00', '—'], 'all of it taken off: nothing was paid');
+  assert.deepEqual(cells['EX-0002'], ['S$80.00', 'S$80.00', '—', '—'], 'an exchange without one shows a dash');
+  const exported = await exportWith(pageExport());
+  assert.deepEqual(exported.sheet.ws.header, headers, 'the export carries the same columns');
+  const row = no => exported.sheet.ws.body.find(r => r['Exchange'] === no);
+  assert.deepEqual([row('EX-0001')['Discount'], row('EX-0001')['Top-up']], [12, 18]);
+  assert.equal(row('EX-0005')['Discount'], 20);
+});
+
 test('B3: the invoice-sales cards show only where the table follows that period; the others say what they cover', async () => {
   await mount();
   for (const label of TABS) {

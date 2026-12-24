@@ -1,21 +1,23 @@
--- 424: what a returned item counts for, and where staff may exchange.
+-- 424, 568: what a returned item counts for, and where staff may exchange.
 --
 --   * Staff who work at two stores exchange at either one, not only at the
 --     first store they were given; staff of one store are still refused at
 --     the other (X-9).
---   * A returned item counts for the lower of today's price at the processing
---     store and what the customer paid for it; a free item gives no credit
---     (the Owner, 9 Oct 2026, Q17; SALES-EXTRAS-5). This holds for a
---     discounted line, a line whose price has since dropped, an FOC line, an
---     invoice discount shared by two lines, one product of a bundle (its share
---     of what the bundle line was paid, split by the value of everything the
---     line gave, vouchers and choices made at the till included), and a line
---     of a replacement invoice (paid partly by the credit it was given).
---   * A whole bundle's returned rows add up to its credit, to the cent.
+--   * 568 (the Owner, 24 Dec 2026): a returned item counts for its price today
+--     at the processing store, also when it was discounted or free. This holds
+--     for a discounted line, a line whose price has since dropped, an FOC line,
+--     an invoice discount shared by two lines, one product of a bundle (also
+--     beside vouchers and choices made at the till), and a line of a
+--     replacement invoice. (424, until then: the lower of that and what was
+--     paid, and nothing for a free item.) What was paid is still worked out,
+--     for the audit entry: for one product of a bundle its share of what the
+--     bundle line was paid, split by the value of everything the line gave.
+--   * A whole bundle counts for the bundle's own price today; its returned rows
+--     add up to it, to the cent.
 --   * The Exchanges page sees the same figures before Confirm
 --     (exchange_credit_preview), and only staff of both stores see them.
 --   * The returned rows record the credit given, and the audit entry keeps
---     today's price and what was paid beside it.
+--     what was paid beside it.
 --   * An instalment on the additional payment is recorded on the replacement
 --     invoice (method and months), and only for money taken through that
 --     method (SALES-EXTRAS-14).
@@ -62,7 +64,7 @@ create function pg_temp.pvc(p jsonb, p_line uuid, p_product uuid, p_qty int) ret
   select o from jsonb_array_elements(pg_temp.pv(p, p_line)->'components') c,
                 jsonb_array_elements(c->'options') o
    where c->>'product_id' = p_product::text and (o->>'quantity')::int = p_qty $$;
--- Today's price, what was paid and the credit, as "today/paid/credit".
+-- Today's price, what was paid and the credit (568: today's price), as "today/paid/credit".
 create function pg_temp.fig(p jsonb) returns text language sql as
   $$ select coalesce(p->>'todays', '-') || '/' || coalesce(p->>'paid', '-') || '/' || coalesce(p->>'credit', '-') $$;
 
@@ -173,7 +175,7 @@ begin
   end;
   perform pg_temp.as_user(null, own);
 
-  -- ════ 2. A discounted line counts for what was paid (Q17) ══════════════════
+  -- ════ 2. A discounted line counts for its price today (568) ════════════════
   perform set_config('invoice.manual_discount_reason', 'XCR loyalty', true);
   inv := create_invoice(st, cust, null, jsonb_build_array(jsonb_build_object('kind', 'product', 'product_id', pa, 'quantity', 1)), 25, null, null, null);
   perform set_config('invoice.manual_discount_reason', '', true);
@@ -182,30 +184,30 @@ begin
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 75)), gen_random_uuid());
   li := pg_temp.line(inv, pa);
   prev := exchange_credit_preview(inv, st);
-  if pg_temp.fig(pg_temp.pv(prev, li)) <> '100.00/75.00/75.00' then
+  if pg_temp.fig(pg_temp.pv(prev, li)) <> '100.00/75.00/100.00' then
     raise exception 'FAIL 2: the preview of a line paid 75 at 100 today is %', pg_temp.fig(pg_temp.pv(prev, li)); end if;
   res := create_exchange_with_details('product', jsonb_build_object(
     'original_invoice_id', inv, 'processing_store_id', st,
     'returned', jsonb_build_array(jsonb_build_object('invoice_item_id', li, 'quantity', 1)),
     'replacement', jsonb_build_array(jsonb_build_object('product_id', pc, 'quantity', 1)),
-    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 45)),
+    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 20)),
     'reason', 'Upgrade', 'served_by', ststaff));
   ex := (res->>'id')::uuid;
   perform pg_temp.settle();
-  if (select returned_credit_total from product_exchanges where id = ex) <> 75
-     or (select topup_amount from product_exchanges where id = ex) <> 45 then
-    raise exception 'FAIL 2: the discounted line was credited %, top-up %, not 75 and 45',
+  if (select returned_credit_total from product_exchanges where id = ex) <> 100
+     or (select topup_amount from product_exchanges where id = ex) <> 20 then
+    raise exception 'FAIL 2: the discounted line was credited %, top-up %, not 100 and 20',
       (select returned_credit_total from product_exchanges where id = ex), (select topup_amount from product_exchanges where id = ex); end if;
   -- the returned row records the credit it gave, and the audit both figures
   if (select unit_price::text || '/' || line_total::text from product_exchange_items
-       where exchange_id = ex and direction = 'returned') <> '75.00/75.00' then
-    raise exception 'FAIL 2: the returned row records % (unit/total), not the 75 credit',
+       where exchange_id = ex and direction = 'returned') <> '100.00/100.00' then
+    raise exception 'FAIL 2: the returned row records % (unit/total), not the 100 credit',
       (select unit_price::text || '/' || line_total::text from product_exchange_items where exchange_id = ex and direction = 'returned'); end if;
   if (select (new_data->>'credit_todays_price')::numeric = 100 and (new_data->>'credit_paid')::numeric = 75
         from audit_logs where record_id = ex and action = 'exchange_completed') is not true then
     raise exception 'FAIL 2: the audit entry does not keep today''s price 100 and the 75 paid'; end if;
-  if (select total_amount from invoices where exchange_id = ex and is_exchange) <> 45 then
-    raise exception 'FAIL 2: the replacement invoice is not the 45 top-up'; end if;
+  if (select total_amount from invoices where exchange_id = ex and is_exchange) <> 20 then
+    raise exception 'FAIL 2: the replacement invoice is not the 20 top-up'; end if;
 
   -- ════ 3. A price that dropped below what was paid counts at today's price ══
   inv := create_invoice(st, cust, null, jsonb_build_array(jsonb_build_object('kind', 'product', 'product_id', pa, 'quantity', 1)), 0, null, null, null);
@@ -225,7 +227,7 @@ begin
     raise exception 'FAIL 3: the line was not credited at today''s 80'; end if;
   perform set_product_prices(st, pa, 100, 100, 'available');
 
-  -- ════ 4. A free item gives no credit ═══════════════════════════════════════
+  -- ════ 4. A free item counts for its price today too (568) ══════════════════
   inv := create_invoice(st, cust, null, jsonb_build_array(
            jsonb_build_object('kind', 'product', 'product_id', pa, 'quantity', 1),
            jsonb_build_object('kind', 'product', 'product_id', pd, 'quantity', 1)), 0, null, null, null);
@@ -234,7 +236,7 @@ begin
     raise exception 'FIXTURE 4: the invoice with A free is %, not 50', (select total_amount from invoices where id = inv); end if;
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 50)), gen_random_uuid());
   prev := exchange_credit_preview(inv, st);
-  if pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pa))) <> '100.00/0.00/0.00'
+  if pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pa))) <> '100.00/0.00/100.00'
      or pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pd))) <> '50.00/50.00/50.00' then
     raise exception 'FAIL 4: the free line previews %, the paid one %', pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pa))),
       pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pd))); end if;
@@ -242,14 +244,13 @@ begin
     'original_invoice_id', inv, 'processing_store_id', st,
     'returned', jsonb_build_array(jsonb_build_object('invoice_item_id', pg_temp.line(inv, pa), 'quantity', 1)),
     'replacement', jsonb_build_array(jsonb_build_object('product_id', pb, 'quantity', 1)),
-    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 100)),
     'reason', 'Swap the gift', 'served_by', ststaff));
   perform pg_temp.settle();
-  if (select returned_credit_total::text || '/' || topup_amount::text from product_exchanges where id = (res->>'id')::uuid) <> '0.00/100.00' then
-    raise exception 'FAIL 4: the free item was credited (credit/top-up %)',
+  if (select returned_credit_total::text || '/' || topup_amount::text from product_exchanges where id = (res->>'id')::uuid) <> '100.00/0.00' then
+    raise exception 'FAIL 4: a free item swapped at the same price gave credit/top-up %, not 100/0',
       (select returned_credit_total::text || '/' || topup_amount::text from product_exchanges where id = (res->>'id')::uuid); end if;
 
-  -- ════ 5. An invoice discount is shared by its lines ════════════════════════
+  -- ════ 5. An invoice discount is shared by what its lines were paid ═════════
   perform set_config('invoice.manual_discount_reason', 'XCR loyalty', true);
   inv := create_invoice(st, cust, null, jsonb_build_array(
            jsonb_build_object('kind', 'product', 'product_id', pa, 'quantity', 1),
@@ -257,45 +258,47 @@ begin
   perform set_config('invoice.manual_discount_reason', '', true);
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 120)), gen_random_uuid());
   prev := exchange_credit_preview(inv, st);
-  if pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pa))) <> '100.00/80.00/80.00'
-     or pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pd))) <> '50.00/40.00/40.00' then
+  if pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pa))) <> '100.00/80.00/100.00'
+     or pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pd))) <> '50.00/40.00/50.00' then
     raise exception 'FAIL 5: S$30 off S$150 is not shared 20/10: A %, D %', pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pa))),
       pg_temp.fig(pg_temp.pv(prev, pg_temp.line(inv, pd))); end if;
 
-  -- ════ 6. One product of a bundle: its share of what the line was paid ══════
+  -- ════ 6. One product of a bundle: its price today; what was paid: its share ═
   inv := create_invoice(st, cust, null, jsonb_build_array(jsonb_build_object('kind', 'promotion', 'promotion_id', pra, 'quantity', 1)), 0, null, null, null);
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 150)), gen_random_uuid());
   li := (select id from invoice_items where invoice_id = inv and line_kind = 'promotion');
   prev := exchange_credit_preview(inv, st);
-  if pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)) <> '100.00/75.00/75.00' or pg_temp.fig(pg_temp.pvc(prev, li, pb, 1)) <> '100.00/75.00/75.00'
-     or pg_temp.fig(pg_temp.pv(prev, li)) <> '200.00/150.00/150.00' then
+  -- the whole bundle counts for its own price (S$150), its items for theirs
+  if pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)) <> '100.00/75.00/100.00' or pg_temp.fig(pg_temp.pvc(prev, li, pb, 1)) <> '100.00/75.00/100.00'
+     or pg_temp.fig(pg_temp.pv(prev, li)) <> '150.00/150.00/150.00' then
     raise exception 'FAIL 6: the bundle sold for 150 previews A %, B %, whole %', pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)),
       pg_temp.fig(pg_temp.pvc(prev, li, pb, 1)), pg_temp.fig(pg_temp.pv(prev, li)); end if;
   res := create_exchange_with_details('bundle_component', jsonb_build_object(
     'original_invoice_id', inv, 'processing_store_id', st, 'original_invoice_item_id', li,
     'component_product_id', pa, 'component_qty', 1,
     'replacement', jsonb_build_array(jsonb_build_object('product_id', pc, 'quantity', 1)),
-    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 45)),
+    'payments', jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 20)),
     'reason', 'Size', 'served_by', ststaff));
   ex := (res->>'id')::uuid;
   perform pg_temp.settle();
-  if (select returned_credit_total::text || '/' || topup_amount::text from product_exchanges where id = ex) <> '75.00/45.00'
-     or (select line_total from product_exchange_items where exchange_id = ex and direction = 'returned') <> 75 then
-    raise exception 'FAIL 6: one product of the bundle was credited % (credit/top-up), not 75/45',
+  if (select returned_credit_total::text || '/' || topup_amount::text from product_exchanges where id = ex) <> '100.00/20.00'
+     or (select line_total from product_exchange_items where exchange_id = ex and direction = 'returned') <> 100 then
+    raise exception 'FAIL 6: one product of the bundle was credited % (credit/top-up), not 100/20',
       (select returned_credit_total::text || '/' || topup_amount::text from product_exchanges where id = ex); end if;
   if (select (new_data->>'credit_todays_price')::numeric = 100 and (new_data->>'credit_paid')::numeric = 75
         from audit_logs where record_id = ex and action = 'bundle_component_exchange_completed') is not true then
     raise exception 'FAIL 6: the audit entry does not keep today''s price 100 and the 75 paid'; end if;
-  -- two bundles on a line: each quantity of a product is its share
+  -- two bundles on a line: each quantity of a product
   inv := create_invoice(st, cust, null, jsonb_build_array(jsonb_build_object('kind', 'promotion', 'promotion_id', pra, 'quantity', 2)), 0, null, null, null);
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 300)), gen_random_uuid());
   li := (select id from invoice_items where invoice_id = inv and line_kind = 'promotion');
   prev := exchange_credit_preview(inv, st);
-  if pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)) <> '100.00/75.00/75.00' or pg_temp.fig(pg_temp.pvc(prev, li, pa, 2)) <> '200.00/150.00/150.00'
+  if pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)) <> '100.00/75.00/100.00' or pg_temp.fig(pg_temp.pvc(prev, li, pa, 2)) <> '200.00/150.00/200.00'
      or pg_temp.pvc(prev, li, pa, 3) is not null then
     raise exception 'FAIL 6: two bundles preview A×1 %, A×2 %', pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)), pg_temp.fig(pg_temp.pvc(prev, li, pa, 2)); end if;
   -- A bundle that also gives a voucher: A (S$100) and a S$300 voucher, sold
-  -- for S$200. A's share is S$200 x 100 / 400 = S$50, not the whole S$200.
+  -- for S$200. A counts for S$100; its share of what was paid is S$200 x 100 /
+  -- 400 = S$50, not the whole S$200.
   insert into vouchers(name, code, selling_price) values ('XCR Voucher 300', 'XCRV300', 300) returning id into vo1;
   insert into vouchers(name, code, selling_price) values ('XCR Voucher 100', 'XCRV100', 100) returning id into vo2;
   insert into promotions(name, code, fixed_price) values ('XCR Bundle A+V', 'XCRAV', 200) returning id into prv;
@@ -306,8 +309,8 @@ begin
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 200)), gen_random_uuid());
   li := (select id from invoice_items where invoice_id = inv and line_kind = 'promotion');
   prev := exchange_credit_preview(inv, st);
-  if pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)) <> '100.00/50.00/50.00' or pg_temp.fig(pg_temp.pv(prev, li)) <> '400.00/200.00/200.00' then
-    raise exception 'FAIL 6: A of a S$200 bundle that also gave a S$300 voucher previews % (whole %), not 100/50/50',
+  if pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)) <> '100.00/50.00/100.00' or pg_temp.fig(pg_temp.pv(prev, li)) <> '200.00/200.00/200.00' then
+    raise exception 'FAIL 6: A of a S$200 bundle that also gave a S$300 voucher previews % (whole %), not 100/50/100',
       pg_temp.fig(pg_temp.pvc(prev, li, pa, 1)), pg_temp.fig(pg_temp.pv(prev, li)); end if;
   res := create_exchange_with_details('bundle_component', jsonb_build_object(
     'original_invoice_id', inv, 'processing_store_id', st, 'original_invoice_item_id', li,
@@ -317,13 +320,13 @@ begin
   ex := (res->>'id')::uuid;
   perform pg_temp.settle();
   if (select returned_credit_total::text || '/' || topup_amount::text || '/' || nonrefundable_amount::text
-        from product_exchanges where id = ex) <> '50.00/0.00/0.00' then
-    raise exception 'FAIL 6: A of the bundle with a voucher was credited % (credit/top-up/unused), not 50/0/0',
+        from product_exchanges where id = ex) <> '100.00/0.00/50.00' then
+    raise exception 'FAIL 6: A of the bundle with a voucher was credited % (credit/top-up/unused), not 100/0/50',
       (select returned_credit_total::text || '/' || topup_amount::text || '/' || nonrefundable_amount::text
          from product_exchanges where id = ex); end if;
-  -- A voucher chosen at the till counts too: A and a choice of the S$300 or
-  -- the S$100 voucher, sold for S$150 with the S$300 one chosen. A's share is
-  -- S$150 x 100 / 400 = S$37.50.
+  -- A voucher chosen at the till counts in that share too: A and a choice of
+  -- the S$300 or the S$100 voucher, sold for S$150 with the S$300 one chosen.
+  -- A's share is S$150 x 100 / 400 = S$37.50.
   insert into promotions(name, code, fixed_price) values ('XCR Bundle A+choice', 'XCRAS', 150) returning id into prs;
   insert into promotion_items(promotion_id, item_type, product_id, quantity) values (prs, 'product', pa, 1);
   insert into promotion_choice_groups(promotion_id, label, item_kind, choose_qty)
@@ -336,8 +339,8 @@ begin
       'options', jsonb_build_array(jsonb_build_object('voucher_id', vo1, 'quantity', 1)))))), 0, null, null, null);
   perform record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pm, 'amount', 150)), gen_random_uuid());
   li := (select id from invoice_items where invoice_id = inv and line_kind = 'promotion');
-  if pg_temp.fig(pg_temp.pvc(exchange_credit_preview(inv, st), li, pa, 1)) <> '100.00/37.50/37.50' then
-    raise exception 'FAIL 6: A of a S$150 bundle with a S$300 voucher chosen previews %, not 100/37.50/37.50',
+  if pg_temp.fig(pg_temp.pvc(exchange_credit_preview(inv, st), li, pa, 1)) <> '100.00/37.50/100.00' then
+    raise exception 'FAIL 6: A of a S$150 bundle with a S$300 voucher chosen previews %, not 100/37.50/100',
       pg_temp.fig(pg_temp.pvc(exchange_credit_preview(inv, st), li, pa, 1)); end if;
 
   -- ════ 7. A line of a replacement invoice was also paid by its credit ════════
@@ -492,6 +495,6 @@ begin
         where exchange_id = ex and direction = 'returned'); end if;
 
   perform pg_temp.commit_checks();   -- nothing here is refused at commit
-  raise notice 'PASS: staff on two stores exchange at either and staff of one store are refused at the other; a returned item counts for the lower of today''s price and what was paid (discounted, price dropped, free, a shared invoice discount, one product of a bundle, also beside a voucher in the bundle or chosen at the till, a replacement line), as the preview shows only to staff of both stores; the returned rows and the audit keep the figures, and a whole bundle''s rows add up to its credit; an instalment is recorded on the replacement invoice only for money taken through its method; a login that is not staff is refused';
+  raise notice 'PASS: staff on two stores exchange at either and staff of one store are refused at the other; a returned item counts for its price today whatever was paid (discounted, price dropped, free, a shared invoice discount, one product of a bundle, also beside a voucher in the bundle or chosen at the till, a replacement line), as the preview shows only to staff of both stores; the returned rows and the audit keep the figures, and a whole bundle counts for its own price, its rows adding up to it; an instalment is recorded on the replacement invoice only for money taken through its method; a login that is not staff is refused';
 end $$;
 rollback;

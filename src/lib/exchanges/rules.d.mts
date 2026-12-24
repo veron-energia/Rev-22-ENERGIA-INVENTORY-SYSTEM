@@ -22,7 +22,7 @@ export interface BundleQuote {
   replacement: number;
   topup: number;
   nonrefundable: number;
-  /** 424: the returned bundle's value today, and what was paid for it (null before 424). */
+  /** The returned bundle's own price today (568: its credit), and what was paid for it. */
   todays_value: number | null;
   paid: number | null;
   returned: BundleQuoteItem[];
@@ -37,12 +37,16 @@ export function exchangePaymentRowProblem(
   instalmentId: string,
 ): string | null;
 export function exchangePaymentProblem(p: { due: number; received: number; exact: boolean }): string | null;
+/** 568: a manual discount on the additional charge. */
+export const EXCHANGE_DISCOUNT_REASON_MAX: number;
+export function dueAfterDiscount(charge: number, discount: number | string | null | undefined): number;
+export function exchangeDiscountProblem(p: { charge: number; discount: number | string | null | undefined; reason: string | null | undefined }): string | null;
 /** 455: a server message with the mode it names in the page's words (Bundle component is now Items). */
 export function exchangeServerWords(text: string): string;
 export function bundleQuoteFromRpc(data: unknown): BundleQuote | null;
 export function affiliateHint(ctx: { affiliate?: string | null; affiliate_inherited_id?: string | null } | null | undefined): string;
 
-/** 424: what a returned item counts for: today's price, what was paid, and the lower of the two. */
+/** What a returned item counts for: its price today (568: the credit), and what was paid for it. */
 export interface CreditFigures {
   todays: number | null;
   paid: number | null;
@@ -63,7 +67,7 @@ export function productLinesCredit(preview: CreditPreview | null | undefined, li
   { todays: number; paid: number; credit: number | null; missing: boolean };
 export function componentCredit(preview: CreditPreview | null | undefined, lineId: string | null | undefined,
   productId: string | null | undefined, qty: number): CreditFigures | null;
-export function creditBasisText(fig: CreditFigures | null | undefined, share?: boolean): string;
+export function creditBasisText(fig: CreditFigures | null | undefined, bundle?: boolean): string;
 /** 455: an item of a bundle ticked to return, and how many of it. */
 export interface ItemPick { invoice_item_id: string; product_id: string; quantity: number; }
 export function itemsCredit(preview: CreditPreview | null | undefined, lineIds: string[] | null | undefined,
