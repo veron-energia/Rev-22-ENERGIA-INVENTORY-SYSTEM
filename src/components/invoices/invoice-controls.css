@@ -438,6 +438,10 @@
    carries the lock to every control in it; it keeps the form's own layout. */
 .invoice-editor-lock { border: 0; margin: 0; padding: 0; min-width: 0; }
 .invoice-editor-lock:disabled { opacity: 0.6; }
+/* 570: the lines of an exchange's invoice, to read only (ExchangeCorrection). Dimmed once: not again while the
+   whole form is locked. */
+.invoice-exchange-lines { border: 0; margin: 0; padding: 0; min-width: 0; }
+.invoice-editor-lock:not(:disabled) .invoice-exchange-lines { opacity: 0.6; }
 
 /* B16 (CREATE-13): a payment row in Correct Invoice: amount, date received,
    method and Remove/Keep. Under 480px it is two columns, the method and the

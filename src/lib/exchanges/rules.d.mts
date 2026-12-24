@@ -89,3 +89,4 @@ export function instalmentLabelFrom(
   rows: { payment_method_id?: string | null; amount?: number | string | null; instalment?: { method_id?: string | null; months?: number | string | null } | null }[] | null | undefined,
   instalmentId: string,
 ): { method_id: string; months: number } | null;
+export function standingPayments<T extends { id: string; entry_kind?: string | null; corrects_payment_id?: string | null }>(payments: T[] | null | undefined): T[];

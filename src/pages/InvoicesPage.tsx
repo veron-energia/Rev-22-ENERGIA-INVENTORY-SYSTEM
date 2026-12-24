@@ -34,6 +34,7 @@ import { InvoiceGuidedAction } from '../components/invoices/InvoiceGuidedAction'
 import { CorrectionPreview } from '../components/invoices/CorrectionPreview';
 import { InvoiceStockEvidenceReview } from '../components/invoices/InvoiceStockEvidenceReview';
 import { InstalmentFields } from '../components/invoices/InstalmentFields';
+import { ExchangeCorrectionNote, ExchangeLines, exchangeInvoiceDates, mayRaiseExchange } from '../components/invoices/ExchangeCorrection';
 import { InstalmentPortionFields, INSTALMENT_METHOD, emptyPortion, portionProblem,
          type InstalmentPortion } from '../components/invoices/InstalmentPortionFields';
 import { singaporeToday, invoiceDate, displayInvoiceDate, instalmentText, validateInstalment, type InstalmentDetails, INVOICE_SORT_FIELDS, isInvoiceSortField,
@@ -1516,6 +1517,10 @@ const InvoicesPage: React.FC = () => {
   // instalment terms mean nothing on a free invoice: the fields are not shown
   // and not sent, so the server keeps whatever is saved.
   const correctingFoc = editingPaid && !!editingInvoiceId && editBaseRef.current?.status === 'completed_foc';
+  // 570 (the Owner, 24 Dec 2026): correcting the invoice of an exchange. Its items, prices, discount and store are
+  // the exchange's own: shown, but locked. Its date follows the rule for exchanges (424).
+  const correctingExchange = editingPaid && !!editingInvoiceId && Boolean((editBaseRef.current as any)?.is_exchange);
+  const exchangeDates = correctingExchange ? exchangeInvoiceDates(editBaseRef.current ? invoiceDate(editBaseRef.current) : '', singaporeToday(), paymentsBeforeEdit.length > 0) : null;
   // 409: everyone uses the guided Refund / Cancel. An Owner or Manager
   // confirms it there; anyone else raises it as a request (the dialog's
   // canApprove=false), which changes nothing on the invoice until an Owner or
@@ -3757,14 +3762,17 @@ const InvoicesPage: React.FC = () => {
                 splitting a payment, and the store stay with an Owner or Manager.
               </p>
             )}
+            {correctingExchange && <ExchangeCorrectionNote />}
             {/* 416 rule 3: never after today in Singapore, and a date once set
                 cannot be cleared (CREATE-11). */}
             <label>Invoice business date<input type="date" value={cBusinessDate} max={singaporeToday()}
+              min={exchangeDates && !exchangeDates.fixed ? exchangeDates.min : undefined} disabled={!!exchangeDates?.fixed}
               required={!editingInvoiceId || !!editBaseRef.current?.business_date}
               onChange={e => setCBusinessDate(e.target.value)} /></label>
+            {exchangeDates && <p data-testid="exchange-date-hint" style={{ fontSize: 12, margin: '-4px 0 0', color: 'var(--text-muted)' }}>{exchangeDates.hint}</p>}
             {/* A missing historical date stays missing. Filling it with today to
                 silence this would invent the date the sale happened on. */}
-            {editingInvoiceId && !cBusinessDate && !editBaseRef.current?.business_date && <p>This legacy invoice’s business date is pending review. Enter the date the sale actually happened; it is not filled in for you.</p>}
+            {editingInvoiceId && !cBusinessDate && !editBaseRef.current?.business_date && !exchangeDates?.fixed && <p>This legacy invoice’s business date is pending review. Enter the date the sale actually happened; it is not filled in for you.</p>}
             {editingInvoiceId && !cBusinessDate && !!editBaseRef.current?.business_date && (
               <p role="alert" style={{ color: 'var(--danger)' }}>Keep the invoice date; it cannot be cleared.</p>
             )}
@@ -3825,7 +3833,7 @@ const InvoicesPage: React.FC = () => {
                     <select value={cCreatedBy} onChange={e => setCCreatedBy(e.target.value)}>
                       <option value="">— Unchanged —</option>
                       {profiles
-                        .filter(u => u.is_active !== false)
+                        .filter(u => u.is_active !== false && (!correctingExchange || mayRaiseExchange(u.role)))
                         .map(u => (
                           <option key={u.id} value={u.id}>
                             {u.full_name}{u.role ? ` · ${u.role.replace(/_/g, ' ')}` : ''}
@@ -3994,12 +4002,12 @@ const InvoicesPage: React.FC = () => {
                     Assigned to several, they choose among exactly those. */}
                 {editingPaid && !isStaff ? (
                   <>
-                    <select value={cStore} onChange={e => setCStore(e.target.value)}>
+                    <select value={cStore} onChange={e => setCStore(e.target.value)} disabled={correctingExchange}>
                       {storeOptions.map(s2 => <option key={s2.id} value={s2.id}>{s2.name}</option>)}
                     </select>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
-                      Moving the invoice returns its stock to the current store and takes it from
-                      the new one.
+                      {correctingExchange ? 'The goods of the exchange came back to this store and left from there.'
+                        : 'Moving the invoice returns its stock to the current store and takes it from the new one.'}
                     </div>
                   </>
                 ) : isStaff && myStores.length <= 1 ? (
@@ -4146,7 +4154,7 @@ const InvoicesPage: React.FC = () => {
               />
             )}
 
-            {!splitMode && (<>
+            {!splitMode && (<ExchangeLines locked={correctingExchange}>
             {effectiveStore && (
               <div>
                 <label>Items <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>— products and services (priced at this store) or sellable vouchers</span></label>
@@ -4887,7 +4895,7 @@ const InvoicesPage: React.FC = () => {
                 <div data-testid="invoice-preview-total" style={{ textAlign: 'right', fontSize: 16, fontWeight: 700, marginTop: 2 }}>Total: {money(previewTotal)}</div>
               </div>
             </div>
-            </>)}
+            </ExchangeLines>)}
           </fieldset>
           {/* The summary sits under the locked form, beside the footer it replaces. */}
           {correctionPreview && (

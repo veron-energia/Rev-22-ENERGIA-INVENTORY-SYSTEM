@@ -7,7 +7,7 @@ import { exchangePaymentMethods, bundleLineBlock, componentsExchanged, exchangeP
          exchangeDay, displayDay, instalmentLabelFrom, type CreditPreview,
          saleDay, exchangeDateFloor, exchangeDateProblem, exchangeDateHint,
          itemsCredit, itemPicksProblem, itemsProductType, type ItemPick, exchangeServerWords,
-         dueAfterDiscount, exchangeDiscountProblem, EXCHANGE_DISCOUNT_REASON_MAX } from '../lib/exchanges/rules.mjs';
+         dueAfterDiscount, exchangeDiscountProblem, EXCHANGE_DISCOUNT_REASON_MAX, standingPayments } from '../lib/exchanges/rules.mjs';
 import { printA5Document, esc as printEsc, type PrintTotal } from '../lib/printDoc';
 import { promotionOnSale } from '../lib/promotions/status.mjs';
 import { isService } from '../lib/stock/stockPages';
@@ -515,8 +515,10 @@ const ExchangesPage: React.FC = () => {
     setDetail(e); setDetailItems([]); setDetailPosition(null);
     setDetailOrigNo(null); setDetailPays([]); setDetailNames({}); setDetailState('loading');
     const people = [(e as any).raised_by, e.created_by].filter(Boolean) as string[];
+    const replacement = (e as any).exchange_invoice_id as string | null | undefined;
+    const nothing = Promise.resolve({ data: null, error: null });
     try {
-      const [items, orig, paid, names, position] = await Promise.all([
+      const [items, orig, paid, names, position, invoice, standing] = await Promise.all([
         supabase.from('product_exchange_items').select('*').eq('exchange_id', e.id),
         supabase.from('invoices').select('id, invoice_no').eq('id', e.original_invoice_id).maybeSingle(),
         supabase.from('product_exchange_payments').select('*').eq('exchange_id', e.id),
@@ -524,14 +526,18 @@ const ExchangesPage: React.FC = () => {
         // What is charged, what arrived and what is still owed — read from the
         // server rather than inferred from the charge alone.
         supabase.rpc('exchange_payment_position', { p_exchange_id: e.id }),
+        // 570: a payment is corrected on the replacement invoice, so the copies list those that stand there. A Manager sees
+        // the exchanges of every store but the invoices of their own only: elsewhere, the payments taken at the exchange.
+        replacement ? supabase.from('invoices').select('id').eq('id', replacement).maybeSingle() : nothing,
+        replacement ? supabase.from('invoice_payments').select('*').eq('invoice_id', replacement) : nothing,
       ]);
       if (seq !== detailSeq.current) return;   // another exchange opened since
       setDetailItems((items.data as ProductExchangeItem[]) ?? []);
       setDetailOrigNo((orig.data as any)?.invoice_no ?? null);
-      setDetailPays((paid.data as any[]) ?? []);
+      setDetailPays(invoice.data ? standingPayments(standing.data as any[]).map(p => ({ ...p, reference: p.payment_reference })) : (paid.data as any[]) ?? []);
       setDetailNames(Object.fromEntries(((names.data as any[]) ?? []).map(p => [p.id, p.full_name])));
       setDetailPosition(position.data ?? null);
-      setDetailState(items.error || paid.error ? 'failed' : 'ready');
+      setDetailState(items.error || paid.error || invoice.error || standing.error ? 'failed' : 'ready');
     } catch {
       if (seq === detailSeq.current) setDetailState('failed');
     }

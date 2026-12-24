@@ -380,3 +380,17 @@ export function instalmentLabelFrom(rows, instalmentId) {
   }
   return label;
 }
+
+/**
+ * 570: the payments that stand on the replacement invoice, where a correction changes them: not a reversal, nor the
+ * payment it reversed. By the day they were received (one taken with the exchange has none of its own: the day it was
+ * recorded), those of one day as they were recorded.
+ */
+export function standingPayments(payments) {
+  const rows = Array.isArray(payments) ? payments : [];
+  const reversed = new Set(rows.filter(p => p?.entry_kind === 'correction_reversal').map(p => p.corrects_payment_id));
+  const day = p => exchangeDay({ created_at: p?.effective_at ?? p?.created_at });
+  const recorded = p => Date.parse(p?.created_at ?? '') || 0;
+  return rows.filter(p => p?.entry_kind !== 'correction_reversal' && !reversed.has(p?.id))
+    .sort((a, b) => day(a).localeCompare(day(b)) || recorded(a) - recorded(b));
+}

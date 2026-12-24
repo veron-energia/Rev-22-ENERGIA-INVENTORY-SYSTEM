@@ -716,7 +716,8 @@ begin
     'Y1 the Owner corrects its header with a reason (before 457: You cannot edit this invoice): ' || coalesce(e, 'saved'));
   e := pg_temp.try(ei, jsonb_build_array(pg_temp.ln((select id from public.invoice_items where invoice_id = ei order by id limit 1), 2)),
                    jsonb_build_object('expected_edit_count', pg_temp.edits(ei)), 'Two pairs');
-  perform pg_temp.check(e = 'An exchange invoice is system-generated and cannot be edited',
+  perform pg_temp.check(e in ('An exchange invoice is system-generated and cannot be edited',
+      'The items, prices and discount of this invoice come from its exchange, so they stay as they are.'),  -- 570's words
     'Y2 its lines stay as the exchange made them: ' || coalesce(e, 'saved'));
   perform pg_temp.as_user('s');
   e := pg_temp.try(ei, pg_temp.lines(ei), jsonb_build_object('print_note', 'Staff'), 'Staff try');

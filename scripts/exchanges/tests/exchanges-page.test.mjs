@@ -198,6 +198,8 @@ function makeFixture() {
       { id: 'xi-3', exchange_id: 'ex-1', direction: 'replacement', original_invoice_item_id: null, product_id: 'p-c', quantity: 1, unit_price: 120, line_total: 120 },
     ],
     exchangePayments: [{ id: 'xp-1', exchange_id: 'ex-1', payment_method_id: 'm-card', amount: 20, reference: 'R-77' }],
+    // the same payment on the replacement invoice, where it can be corrected
+    invoicePayments: [{ id: 'ip-1', invoice_id: 'inv-x1', payment_method_id: 'm-card', amount: 20, payment_reference: 'R-77', entry_kind: 'receipt', corrects_payment_id: null }],
   };
 }
 const fig = (todays, paid) => ({ todays, paid, credit: todays });
@@ -216,8 +218,9 @@ function creditPreview(invoiceId) {
 }
 function createBackend(fx) {
   // quoteProblem / createFails: a refusal the server sends; gate holds the
-  // exchange rows' read back; failTables answer a read with an error (455).
-  const b = { calls: [], fx, preview: {}, previewFails: false, quoteProblem: null, createFails: null, gate: null, failTables: new Set() };
+  // exchange rows' read back; failTables answer a read with an error (455). 'table value' stands for the read that
+  // asks for that value alone (570): it fails, or waits for hold['table value'].
+  const b = { calls: [], fx, preview: {}, previewFails: false, quoteProblem: null, createFails: null, gate: null, failTables: new Set(), hold: {} };
   const rpcs = {
     my_assigned_store_id: () => null,
     my_assigned_stores: () => [],
@@ -245,12 +248,12 @@ function createBackend(fx) {
     product_exchanges: fx.exchanges, products: fx.products, stores: fx.stores, payment_methods: fx.methods,
     store_product_prices: fx.prices, store_inventory: fx.inventory, promotions: fx.promotions,
     invoices: fx.invoices, invoice_items: fx.items, profiles: fx.profiles, customer_affiliates: [],
-    product_exchange_items: fx.exchangeItems, product_exchange_payments: fx.exchangePayments, customers: fx.customers,
+    product_exchange_items: fx.exchangeItems, product_exchange_payments: fx.exchangePayments, invoice_payments: fx.invoicePayments, customers: fx.customers,
   };
   class Query {
-    constructor(kind, name, args) { Object.assign(this, { kind, name, args, filters: [], single: false }); }
+    constructor(kind, name, args) { Object.assign(this, { kind, name, args, filters: [], single: false, one: '' }); }
     select() { return this; }
-    eq(c, v) { this.filters.push(r => r[c] === v); return this; }
+    eq(c, v) { this.filters.push(r => r[c] === v); this.one = `${this.name} ${v}`; return this; }
     is(c, v) { this.filters.push(r => (r[c] ?? null) === v); return this; }
     in(c, vs) { this.filters.push(r => vs.includes(r[c])); return this; }
     order() { return this; }
@@ -266,7 +269,8 @@ function createBackend(fx) {
         catch (e) { return { data: null, error: { message: String(e.message) } }; }
       }
       if (b.gate && this.name === 'product_exchange_items') await b.gate;
-      if (b.failTables.has(this.name)) return { data: null, error: { message: `could not read ${this.name}` } };
+      if (b.hold[this.one]) await b.hold[this.one];
+      if (b.failTables.has(this.name) || b.failTables.has(this.one)) return { data: null, error: { message: `could not read ${this.name}` } };
       const rows = (tables[this.name] ?? []).filter(r => this.filters.every(f => f(r)));
       return { data: structuredClone(this.single ? rows[0] ?? null : rows), error: null };
     }
@@ -280,10 +284,13 @@ function createBackend(fx) {
 let root = null;
 let backend = null;
 const tick = async (n = 10) => { for (let i = 0; i < n; i++) await act(async () => { await new Promise(r => setTimeout(r, 0)); }); };
-async function mount() {
+async function mount(change = null) {
   if (root) await act(async () => root.unmount());
   document.body.innerHTML = '<div id="root"></div>';
-  backend = createBackend(makeFixture());
+  const fixture = makeFixture(), failing = [];
+  change?.(fixture, { add: table => failing.push(table) });
+  backend = createBackend(fixture);
+  for (const table of failing) backend.failTables.add(table);
   globalThis.__backend = backend; globalThis.__renderErrors = [];
   globalThis.__auth = { profile: { id: 'u-own', full_name: 'Owner One', role: 'owner', is_active: true } };
   root = createRoot(document.getElementById('root'));
@@ -949,6 +956,70 @@ test('the exchange prints a customer copy and an office copy, and opens its repl
   assert.ok(!html.includes('<b>handle</b>'), 'the note\'s markup is never written as markup');
   await tick();
   assert.deepEqual(callsOf('record_document_printed').at(-1)?.args, { p_kind: 'exchange', p_record_id: 'ex-1' });
+});
+
+test('570: the copies list the payments as they stand on the replacement invoice', async () => {
+  const printed = async change => {
+    const written = [];
+    dom.window.open = () => ({ closed: false, document: { write: h => written.push(h), close() {} } });
+    await mount(change);
+    await click([...document.querySelectorAll('tbody tr')].find(tr => tr.textContent.includes('EX-T-0001')).querySelector('button'));
+    const print = button('Print', modal());
+    if (!print || print.disabled) return 'Print is off';
+    await click(print);
+    const copies = [...new JSDOM(written[0]).window.document.querySelectorAll('.copy')].map(c => {
+      const at = c.textContent.indexOf('Additional chargeS$20.00'), end = c.textContent.indexOf('Wrong size');
+      return c.textContent.slice(at, end).replace(/\s+/g, ' ');
+    });
+    assert.equal(copies.length, 2); assert.equal(copies[0], copies[1], 'the same on both copies');
+    return copies[0];
+  };
+  const [cash, card] = ['Cash', 'Card'];
+  const reversal = { id: 'ip-r', invoice_id: 'inv-x1', payment_method_id: 'm-card', amount: 20, entry_kind: 'correction_reversal', corrects_payment_id: 'ip-1' };
+  const part = (id, method, amount) => ({ id, invoice_id: 'inv-x1', payment_method_id: method, amount, entry_kind: 'correction_replacement', corrects_payment_id: 'ip-1' });
+  const as_taken = await printed();
+  assert.ok(as_taken.includes(`${card} · R-77S$20.00`), as_taken);
+  // corrected on the invoice: S$12 in cash and S$8 by card, and no reference
+  const split = await printed(fx => fx.invoicePayments.push(reversal, part('ip-2', 'm-cash', 12), part('ip-3', 'm-card', 8)));
+  assert.ok(split.includes(`${cash}S$12.00`) && split.includes(`${card}S$8.00`), split);
+  assert.ok(!split.includes('S$20.00S$20.00') && !split.includes('R-77'), `not the first payment as well: ${split}`);
+  // it never was
+  const removed = await printed(fx => fx.invoicePayments.push(reversal));
+  assert.ok(!removed.includes(card) && !removed.includes(cash), removed);
+  // a Manager of another store sees the exchange, not its invoice: what was taken at the exchange
+  const elsewhere = await printed(fx => { fx.invoices = fx.invoices.filter(i => i.id !== 'inv-x1'); fx.invoicePayments = []; });
+  assert.ok(elsewhere.includes(`${card} · R-77S$20.00`), elsewhere);
+  // an exchange from before replacement invoices
+  const early = await printed(fx => { fx.exchanges[0].exchange_invoice_id = null; });
+  assert.ok(early.includes(`${card} · R-77S$20.00`), early);
+  // a balance paid two days later, and a reading order that is not the order received
+  const balance = await printed(fx => {
+    fx.invoicePayments[0].created_at = '2026-10-08T07:00:00Z';
+    fx.invoicePayments.unshift({ id: 'ip-9', invoice_id: 'inv-x1', payment_method_id: 'm-cash', amount: 7, effective_at: '2026-10-10T04:00:00Z', created_at: '2026-10-10T09:00:00Z', entry_kind: 'receipt' });
+  });
+  assert.ok(balance.indexOf(`${card} · R-77S$20.00`) > 0 && balance.indexOf(`${cash}S$7.00`) > balance.indexOf(`${card} · R-77S$20.00`), balance);
+  for (const read of ['invoice_payments', 'product_exchange_payments', 'invoices inv-x1']) {
+    assert.equal(await printed((fx, failing) => failing.add(read)), 'Print is off', `${read} could not be read`);
+  }
+});
+
+test('570: two exchanges opened one after the other: the slow answers of the first do not reach the second', async () => {
+  const written = [];
+  dom.window.open = () => ({ closed: false, document: { write: h => written.push(h), close() {} } });
+  await mount(fx => {
+    fx.exchanges.find(e => e.id === 'ex-2').exchange_invoice_id = 'inv-x2';
+    fx.invoices.push({ ...fx.invoices.find(i => i.id === 'inv-x1'), id: 'inv-x2' });
+    fx.invoicePayments.push({ id: 'ip-8', invoice_id: 'inv-x2', payment_method_id: 'm-cash', amount: 33, entry_kind: 'receipt' });
+  });
+  let release; backend.hold['invoice_payments inv-x1'] = new Promise(r => { release = r; });
+  const open = no => click([...document.querySelectorAll('tbody tr')].find(tr => tr.textContent.includes(no)).querySelector('button'));
+  await open('EX-T-0001');
+  assert.equal(button('Loading…', modal())?.disabled, true, 'the first waits for its payments');
+  await open('EX-T-0002');
+  await act(async () => { release(); }); await tick();
+  assert.ok(modal().textContent.includes('EX-T-0002'), modal().textContent.slice(0, 80));
+  await click(button('Print', modal()));
+  assert.ok(written[0].includes('S$33.00') && !written[0].includes('R-77'), 'the copies carry the second one\'s payment only');
 });
 
 test('455: the server\'s "use Bundle component" is shown as Items, on the preview and at Confirm', async () => {

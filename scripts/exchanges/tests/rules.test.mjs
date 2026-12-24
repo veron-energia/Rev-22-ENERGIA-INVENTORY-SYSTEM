@@ -10,7 +10,7 @@ import {
   itemsCredit, itemPicksProblem, itemsProductType,
   dueAfterDiscount, exchangeDiscountProblem, EXCHANGE_DISCOUNT_REASON_MAX,
   exchangeDay, displayDay, instalmentLabelFrom,
-  saleDay, exchangeDateFloor, exchangeDateProblem, exchangeDateHint,
+  saleDay, exchangeDateFloor, exchangeDateProblem, exchangeDateHint, standingPayments,
 } from '../../../src/lib/exchanges/rules.mjs';
 
 test('no Wallet method, inactive or deleted method pays an exchange', () => {
@@ -220,6 +220,25 @@ test('the instalment label is the last Instalment row with money and a method', 
   assert.equal(instalmentLabelFrom([{ payment_method_id: 'cash', amount: 10 }], 'instalment'), null);
   assert.equal(instalmentLabelFrom([{ payment_method_id: 'instalment', amount: 10, instalment: { method_id: '', months: 6 } }], 'instalment'), null);
   assert.equal(instalmentLabelFrom(null, 'instalment'), null);
+});
+
+test('570: the payments that stand on an invoice: not a reversal, nor what one reversed', () => {
+  const p = (id, entry_kind, corrects_payment_id = null) => ({ id, entry_kind, corrects_payment_id });
+  const ids = rows => standingPayments(rows).map(x => x.id);
+  assert.deepEqual(ids([p('a', 'receipt'), p('b', null), { id: 'c' }]), ['a', 'b', 'c'], 'nothing corrected');
+  // a taken off; b replaced by b2 and b3; b3 replaced in its turn by b4
+  assert.deepEqual(ids([p('a', 'receipt'), p('ra', 'correction_reversal', 'a'), p('b', 'receipt'), p('rb', 'correction_reversal', 'b'), p('b2', 'correction_replacement', 'b'),
+    p('b3', 'correction_replacement', 'b'), p('rb3', 'correction_reversal', 'b3'), p('b4', 'correction_replacement', 'b3')]), ['b2', 'b4']);
+  assert.deepEqual([ids(null), ids(undefined), ids([])], [[], [], []]);
+  // by the day received; the one taken with the exchange has no day but the one it was recorded on
+  const at = (id, created_at, effective_at = null) => ({ id, created_at, effective_at });
+  const deposit = at('deposit', '2026-12-20T07:00:00+00:00');
+  assert.deepEqual(ids([at('late', '2026-12-23T02:00:00+00:00', '2026-12-21T04:00:00+00:00'), at('balance', '2026-12-22T09:00:00+00:00', '2026-12-22T04:00:00+00:00'), deposit]), ['deposit', 'late', 'balance']);
+  // the same day in Singapore: as recorded, though the later one carries noon; after midnight there it is the next day
+  assert.deepEqual(ids([at('evening', '2026-12-20T10:00:00.5+00:00', '2026-12-20T04:00:00+00:00'), deposit]), ['deposit', 'evening']);
+  assert.deepEqual(ids([at('b', '2026-12-20T16:30:00+00:00'), at('a', '2026-12-21T09:00:00+00:00', '2026-12-20T04:00:00+00:00')]), ['a', 'b']);
+  const given = [at('z', '2026-12-22T01:00:00Z'), deposit]; standingPayments(given);
+  assert.deepEqual(given.map(x => x.id), ['z', 'deposit'], 'the rows given stay as they were');
 });
 
 test('424: an exchange is dated from the 1st of this month, never before the original sale', () => {
