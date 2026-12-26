@@ -154,8 +154,8 @@ export const PurchasedClaimPanel: React.FC<{
     if (err) {
       setError(err.message);
       // A repeat refusal means the earlier attempt landed: that one is settled,
-      // so the next attempt gets a fresh id.
-      if (/already been submitted/.test(err.message)) requestRef.current = crypto.randomUUID();
+      // so the next attempt gets a fresh id, and its vouchers are chosen anew.
+      if (/already been submitted/.test(err.message)) { requestRef.current = crypto.randomUUID(); setBasket({}); }
       void load(true); return;
     }
     requestRef.current = crypto.randomUUID();

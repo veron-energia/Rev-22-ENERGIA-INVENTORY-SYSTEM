@@ -49,15 +49,16 @@ export function setupDom(url = 'https://energia.invalid/') {
 /**
  * Bundle `contents` (an ES module that re-exports what a test needs) with the
  * Supabase client replaced by globalThis.__supabase and, with stubAuth, the
- * auth context by globalThis.__auth.
+ * auth context by globalThis.__auth. `plugins` are more esbuild plugins, asked
+ * before these (a test that replaces the pages of App.tsx, say).
  */
-export async function bundle(contents, { stubAuth = false } = {}) {
+export async function bundle(contents, { stubAuth = false, plugins = [] } = {}) {
   const built = await build({
     stdin: { contents, loader: 'tsx', resolveDir: REPO },
     bundle: true, write: false, format: 'esm', jsx: 'automatic', platform: 'browser',
     loader: { '.css': 'empty' }, logLevel: 'silent',
     define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{"DEV":false,"VITE_SUPABASE_URL":"x","VITE_SUPABASE_ANON_KEY":"x"}' },
-    plugins: [{ name: 'stubs', setup(b) {
+    plugins: [...plugins, { name: 'stubs', setup(b) {
       b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
       b.onLoad({ filter: /^supabase$/, namespace: 'stub' }, () => ({ loader: 'js',
         contents: `export const supabase = new Proxy({}, { get: (_, k) => globalThis.__supabase[k] });
@@ -125,7 +126,7 @@ export function fakeSupabase({ tables = {}, rpc = {}, invoke = {}, fail = {}, ga
     await Promise.resolve();
     if (fail[name]) return { data: null, error: { message: fail[name] } };
     const fn = rpc[name];
-    if (!fn) return { data: null, error: { message: `unknown rpc ${name}` } };
+    if (!fn) return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${name}` } };   // as PostgREST says it
     return { data: structuredClone(fn(args)), error: null };
   };
   client.functions = {

@@ -476,7 +476,10 @@ const InvoicesPage: React.FC = () => {
   const [stockReviewFor, setStockReviewFor] = useState<string | null>(null);
   const [payErr, setPayErr] = useState<string | null>(null);
   const [payBusy, setPayBusy] = useState(false);
-  const [paymentRequestId, setPaymentRequestId] = useState(() => crypto.randomUUID());
+  // The id the next payment goes out under. None while the invoice is being read: nothing can be recorded then.
+  const [paymentRequestId, setPaymentRequestId] = useState<string | null>(null);
+  // The payment that went out and that nothing has said yet was recorded: who sent it, and the payments on screen then.
+  const paySentRef = useRef<{ invoiceId: string; requestId: string; by?: string; seen: string[] } | null>(null);
   const [focReasons, setFocReasons] = useState<FocReason[]>([]);
   const [focBusy, setFocBusy] = useState(false);
   // CREATE-19 (f): Confirm FOC asks first; Remove FOC takes an optional reason.
@@ -1802,6 +1805,28 @@ const InvoicesPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The payment form, empty; without an id nothing can be recorded from it (only readyPayment gives one). */
+  const emptyPayment = (amount = 0, requestId: string | null = null) => {
+    // No method is chosen for the operator. Defaulting to the first method, or
+    // to whatever the previous customer used, is how the wrong one gets
+    // recorded without anyone noticing.
+    programmaticPayRef.current = true; payTouchedRef.current = false;
+    setPaymentRequestId(requestId);
+    setPayLines([{ payment_method_id: '', amount }]);
+  };
+  /**
+   * The figures are read: a payment can be typed. The server knows a repeated
+   * payment by its id only, so a payment that went out keeps its id until it is
+   * known to be recorded: by the server's answer, or because the invoice now
+   * read has a payment more from the same person. Typed again before that, it
+   * is found and not written a second time (26 Dec 2026).
+   */
+  const readyPayment = (invoiceId: string, payments: InvoicePayment[], outstanding: number) => {
+    const sent = paySentRef.current;
+    const unknown = sent?.invoiceId === invoiceId && !payments.some(p => p.received_by === sent.by && !sent.seen.includes(p.id));
+    emptyPayment(Math.max(outstanding, 0), unknown ? sent.requestId : crypto.randomUUID());
+  };
+
   const openDetail = async (inv: Invoice) => {
     const seq = ++detailLoadSeq.current;
     detailIdRef.current = inv.id;
@@ -1812,7 +1837,7 @@ const InvoicesPage: React.FC = () => {
     // its payments, items and Bill To are all back would show the invoice as it
     // was, or mix the two. A reload keeps its own rows on screen meanwhile;
     // another invoice's rows go once its row is in (below).
-    setDetailLoadedFor(null);
+    setDetailLoadedFor(null); setPaymentRequestId(null);
     const superseded = () => seq !== detailLoadSeq.current;
     // The list row is the page's narrow shape (324): enough to show, not
     // enough to correct from — it carries no notes, manual discount, voucher
@@ -1821,14 +1846,14 @@ const InvoicesPage: React.FC = () => {
     const { data: fullRow } = await supabase.from('invoices').select('*').eq('id', inv.id).maybeSingle();
     if (superseded()) return;
     if (fullRow) inv = fullRow as Invoice;
-    setPaymentRequestId(crypto.randomUUID());
     setDetail(inv); setDetailFinancial(null); setDetailUsedValue(null);
     // Still not ready (set above, before the first read): `detail` is the new
-    // row from here; another invoice's rows go at once.
+    // row from here; another invoice's rows and typed payment go at once.
     if (detailDataForRef.current !== inv.id) {
       detailDataForRef.current = null;
       setDetailItems([]); setDetailPayments([]); setDetailRefunds(null); setDetailPromoItems([]); setDetailSelections([]);
       setDetailServiceStaff([]); setDetailExchange(null); setDetailRevisions([]);
+      emptyPayment();
     }
     setDetailStale(false); setDetailUpdatedNote(null); setDetailReloadError(null);
     setDetailNames(null);
@@ -1966,12 +1991,7 @@ const InvoicesPage: React.FC = () => {
           setDetailUsedValue(error ? [] : usedValueCodes(data as any));
         });
     } else setDetailUsedValue([]);
-    const remaining = Number(financial.data?.outstanding ?? 0);
-    // No method is chosen for the operator. Defaulting to the first method, or
-    // to whatever the previous customer used, is how the wrong one gets
-    // recorded without anyone noticing.
-    programmaticPayRef.current = true; payTouchedRef.current = false;
-    setPayLines([{ payment_method_id: '', amount: remaining > 0 ? remaining : 0 }]);
+    readyPayment(inv.id, (pays.data as InvoicePayment[]) ?? [], Number(financial.data?.outstanding ?? 0));
     setPayQr(null);
     setPayInstalment({
       instalment_category: (inv as any).instalment_category ?? '',
@@ -2075,6 +2095,7 @@ const InvoicesPage: React.FC = () => {
   const paymentBlocker = (): string | null => {
     if (!detail) return 'No invoice open.';
     if (payBusy) return 'A payment is already being recorded.';
+    if (!paymentRequestId) return payOutcome ? 'Reopen the invoice before recording another payment.' : 'Reading the invoice…';
     const filled = payLines.filter(p => p.amount > 0 || p.payment_method_id);
     if (filled.length === 0) return 'Add at least one payment.';
     // A row with money in it and no method is a mistake, not a row to skip.
@@ -2166,6 +2187,7 @@ const InvoicesPage: React.FC = () => {
     const handover = askGoods && detailGoods ? handoverPayload(detailGoods, handoverAnswer, handoverPick) : null;
     // The money goes in first. The instalment label is stamped afterwards, so a
     // failed payment can never leave terms behind for money that was not taken.
+    paySentRef.current = { invoiceId, requestId: paymentRequestId!, by: profile?.id, seen: detailPayments.map(p => p.id) };
     const { data, error } = await supabase.rpc('record_invoice_settlement', {
       p_invoice_id: invoiceId,
       p_payload: { receipts, arrangements: [], ...(handover ? { handover } : {}) },
@@ -2173,11 +2195,16 @@ const InvoicesPage: React.FC = () => {
     });
     setPayBusy(false);
     if (error) {
-      // A confirmed failure: the entered values stay for correction, and the
+      // Refused, or the answer was lost: the entered values stay, and the
       // request id stays the same so a retry cannot double-charge.
       setPayErr(error.message);
       return;
     }
+    // Recorded: the typed payment goes now, and nothing more can be recorded on
+    // this invoice until it has been read again. What was being read before is
+    // out: it may not know this payment yet.
+    paySentRef.current = null;
+    if (detailIdRef.current === invoiceId) { detailLoadSeq.current++; emptyPayment(); }
     // Terms for money that has actually been recorded. If this stamp fails the
     // payment still stands — the invoice simply shows no instalment terms, which
     // an edit can put right; it is not worth failing a taken payment over.
@@ -2203,8 +2230,6 @@ const InvoicesPage: React.FC = () => {
       void refreshList({ afterSave: 'The payment was recorded', changed: [invoiceId] });
       return;
     }
-    // A fresh request id: this payment is done, the next one is a new request.
-    setPaymentRequestId(crypto.randomUUID());
     await openDetail(invRow as Invoice);
     const taken = (res?.handover?.items ?? []) as { name: string; quantity: number }[];
     // 547: and the special, consignment and rental items recorded with it.

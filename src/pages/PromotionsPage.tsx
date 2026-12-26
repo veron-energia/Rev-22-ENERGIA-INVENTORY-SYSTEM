@@ -107,6 +107,8 @@ const PromotionsPage: React.FC = () => {
   const [noFor, setNoFor] = useState<string>('');    // group id an option is being added to
   const [noItem, setNoItem] = useState('');          // product/voucher id
   const [grpErr, setGrpErr] = useState<string | null>(null);
+  // A group or an option is being added: until it is on screen, a second press would add it twice.
+  const [grpBusy, setGrpBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -306,17 +308,19 @@ const PromotionsPage: React.FC = () => {
     setGrpErr(null);
     if (!ngLabel.trim()) { setGrpErr('Enter a group label (e.g. "Choose your product").'); return; }
     if (!ngQty || ngQty <= 0) { setGrpErr('Choose quantity must be greater than zero.'); return; }
+    setGrpBusy(true);
     const { error } = await supabase.from('promotion_choice_groups').insert({
       promotion_id: itemsFor.id, label: ngLabel.trim(), item_kind: ngKind, choose_qty: ngQty,
       base_mode: ngKind === 'product' ? ngBase : 'cheapest',   // a products group's setting only
     });
-    if (error) { setGrpErr(error.message); return; }
+    if (error) { setGrpBusy(false); setGrpErr(error.message); return; }
     await loadGroups(itemsFor.id);
+    setGrpBusy(false);
   };
 
   const addOption = async (g: PromotionChoiceGroup) => {
     if (!noItem) return;
-    setGrpErr(null);
+    setGrpErr(null); setGrpBusy(true);
     const { error } = await supabase.from('promotion_choice_options').insert({
       group_id: g.id,
       product_id: g.item_kind === 'product' ? noItem : null,
@@ -325,9 +329,10 @@ const PromotionsPage: React.FC = () => {
       credit_package_id: g.item_kind === 'credit_package' ? noItem : null,
       child_promotion_id: g.item_kind === 'promotion' ? noItem : null,
     });
-    if (error) { setGrpErr(error.message); return; }
+    if (error) { setGrpBusy(false); setGrpErr(error.message); return; }
     setNoItem('');
     if (itemsFor) await loadGroups(itemsFor.id);
+    setGrpBusy(false);
   };
 
   /** The note added when a sold promotion is changed. */
@@ -808,7 +813,7 @@ const PromotionsPage: React.FC = () => {
                       {optionChoices(g.item_kind as ChoiceKind, itemsFor?.id ?? null)
                         .map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
                     </select>
-                    <button className="btn btn-secondary btn-sm" onClick={() => addOption(g)} disabled={noFor !== g.id || !noItem}><Plus size={13} /> Option</button>
+                    <button className="btn btn-secondary btn-sm" onClick={() => addOption(g)} disabled={grpBusy || noFor !== g.id || !noItem}><Plus size={13} /> Option</button>
                   </div>
                 </div>
               ))}
@@ -829,7 +834,7 @@ const PromotionsPage: React.FC = () => {
                   </select>
                 )}
                 <input type="number" min={1} value={ngQty || ''} onChange={e => setNgQty(+e.target.value)} placeholder="N" style={{ width: 64 }} title="How many the customer chooses" />
-                <button className="btn btn-secondary btn-sm" onClick={addGroup}><Plus size={13} /> Group</button>
+                <button className="btn btn-secondary btn-sm" onClick={addGroup} disabled={grpBusy}><Plus size={13} /> Group</button>
               </div>
               <span style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6, display: 'block' }}>Promotions with choice groups cannot be nested inside another promotion.</span>
             </div>

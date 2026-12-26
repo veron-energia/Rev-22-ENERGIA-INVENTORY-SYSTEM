@@ -138,7 +138,10 @@ export const VoucherClaimPanel: React.FC<{
     });
     setBusy(false);
     if (err) { setError(err.message); return; }
+    // Handed over: what was chosen goes together with its request id. While it
+    // still stood, until the reward was read again, Collect handed it over again.
     setRequestId(crypto.randomUUID());
+    setBasket({}); setStep('quantity'); setWanted('');
     setDone(data);
     onClaimed?.(data);
     void load();

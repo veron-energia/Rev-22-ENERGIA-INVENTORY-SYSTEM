@@ -198,10 +198,11 @@ const SurveyDetailModal: React.FC<{
       if (nErr) { setBusy(false); setErr(`Saved, but the note could not be recorded: ${nErr.message}`); return; }
     }
 
+    // K1: the boxes now show what was saved; nothing is emptied. Until they do,
+    // the button waits: pressed again, it added the same note once more.
+    await load(true);
     setBusy(false);
     setSaved(true); setTimeout(() => setSaved(false), 2000);
-    // K1: the boxes now show what was saved; nothing is emptied.
-    await load(true);
     onSaved();
   };
 
@@ -220,11 +221,11 @@ const SurveyDetailModal: React.FC<{
       p_recommendation: rec || null,
       p_attachments: [],
     });
-    setNoteBusy(false);
-    if (error) { setErr(error.message); return; }
-    setNoteSaved(true); setTimeout(() => setNoteSaved(false), 2000);
+    if (error) { setNoteBusy(false); setErr(error.message); return; }
     // The boxes go back to the saved review (K1), ready for the next note.
     await load(true);
+    setNoteBusy(false);
+    setNoteSaved(true); setTimeout(() => setNoteSaved(false), 2000);
   };
 
   const downloadPdf = async () => {
@@ -361,10 +362,10 @@ const SurveyDetailModal: React.FC<{
             already added it as a note: Submit as Note waits for a change, so
             the same note is not added twice. */}
         {canConsult && <button className="btn btn-secondary" data-submit-note onClick={submitNote}
-          disabled={noteBusy || !review.changed || !(goals.trim() || cond.trim() || rec.trim() || acidity)}
+          disabled={busy || noteBusy || !review.changed || !(goals.trim() || cond.trim() || rec.trim() || acidity)}
           title={!review.changed ? 'This is the saved review; change a box to add a new note.' : undefined}>
           {noteBusy ? 'Submitting…' : noteSaved ? <><Check size={14} /> Added</> : 'Submit as Note'}</button>}
-        {canConsult && <button className="btn btn-primary" data-save-review onClick={save} disabled={busy || !review.canSave}
+        {canConsult && <button className="btn btn-primary" data-save-review onClick={save} disabled={busy || noteBusy || !review.canSave}
           title={review.blanks ? 'Empty boxes do not clear a saved review.' : !review.changed ? 'Nothing has changed since the last save.' : undefined}>
           {busy ? 'Saving…' : saved ? <><Check size={14} /> Saved</> : 'Save Review'}</button>}
       </>}>

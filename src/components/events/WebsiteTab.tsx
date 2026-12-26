@@ -127,6 +127,7 @@ export const WebsiteTab: React.FC<{ event: EventRow; onChanged?: () => void }> =
   const [venue, setVenue] = useState('');
   const [newKind, setNewKind] = useState<'live' | 'test' | null>(null);
   const [newLabel, setNewLabel] = useState('');
+  const [making, setMaking] = useState(false);
   const [made, setMade] = useState<{ key: string; kind: string; hint: string } | null>(null);
   const [revoking, setRevoking] = useState<WebKey | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -189,9 +190,9 @@ export const WebsiteTab: React.FC<{ event: EventRow; onChanged?: () => void }> =
 
   const makeKey = async () => {
     if (!newKind) return;
-    setErr(null);
+    setErr(null); setMaking(true);
     const { data, error } = await supabase.rpc('event_web_key_create', { p_event_id: event.id, p_kind: newKind, p_label: newLabel.trim() || null });
-    setNewKind(null); setNewLabel('');
+    setMaking(false); setNewKind(null); setNewLabel('');
     if (error) { setErr(error.message); return; }
     const r = (data ?? {}) as { key?: string; kind?: string; key_hint?: string };
     setMade({ key: String(r.key ?? ''), kind: String(r.kind ?? ''), hint: String(r.key_hint ?? '') });
@@ -602,7 +603,7 @@ export const WebsiteTab: React.FC<{ event: EventRow; onChanged?: () => void }> =
         <Modal title={`Create a ${newKind} key`} maxWidth={440} onClose={() => setNewKind(null)}
           footer={<>
             <button className="btn btn-secondary" onClick={() => setNewKind(null)}>Cancel</button>
-            <button className="btn btn-primary" data-confirm onClick={() => void makeKey()}>Create key</button>
+            <button className="btn btn-primary" data-confirm onClick={() => void makeKey()} disabled={making}>{making ? 'Creating…' : 'Create key'}</button>
           </>}>
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label>Label (optional)</label>

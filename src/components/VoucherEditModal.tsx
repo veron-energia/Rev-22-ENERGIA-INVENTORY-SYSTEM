@@ -31,6 +31,9 @@ export const blank = (v?: VoucherRow) => ({
 export const VoucherEditModal: React.FC<{ voucher: VoucherRow | null; onClose: () => void; onChanged: () => void }> = ({ voucher, onClose, onChanged }) => {
   const [form, setForm] = useState(() => blank(voucher ?? undefined));
   const [saving, setSaving] = useState(false);
+  // A new voucher whose store prices failed is there already: Save changes it instead of adding another.
+  const [addedId, setAddedId] = useState<string | null>(null);
+  const id = voucher?.id ?? addedId;
   // Ticked for a new voucher only. On an edit it stays unticked unless staff
   // tick it, so saving a name change never touches the store prices.
   const [applyPriceEverywhere, setApplyPriceEverywhere] = useState(!voucher);
@@ -63,10 +66,11 @@ export const VoucherEditModal: React.FC<{ voucher: VoucherRow | null; onClose: (
       // reward; 423's DEPLOY ORDER ships this page only after 422).
       ...(isDiscount ? {} : { reward_eligible: form.reward_eligible }),
     };
-    const res = voucher?.id
-      ? await supabase.from('vouchers').update(payload).eq('id', voucher?.id).select().single()
+    const res = id
+      ? await supabase.from('vouchers').update(payload).eq('id', id).select().single()
       : await supabase.from('vouchers').insert(payload).select().single();
     if (res.error) { setErr(res.error.message); setSaving(false); return; }
+    setAddedId((res.data as any).id);
     // Ticked, the price is applied to every store, so it never has to be typed
     // again in the Prices dialog. Each store keeps whether it sells the voucher
     // (p_available null; 423); a store with no price yet sells it.

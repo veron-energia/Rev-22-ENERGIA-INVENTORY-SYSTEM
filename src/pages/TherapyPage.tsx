@@ -196,17 +196,18 @@ const TherapyPage: React.FC = () => {
       p_store_ids: bundleForm.store_ids.length ? bundleForm.store_ids : null,
       p_voucher_ids: bundleForm.voucher_ids.length ? bundleForm.voucher_ids : null,
     });
-    setBundleBusy(false);
-    if (error) { setBundleErr(error.message); return; }
+    if (error) { setBundleBusy(false); setBundleErr(error.message); return; }
     if (data) {
+      // It exists from here on: if its SKU is refused, Save changes this one instead of making another.
+      setBundleForm(f => (f && f.id === bundleForm.id && f.name === bundleForm.name ? { ...f, id: data as string } : f));
       const { error: sErr } = await supabase.rpc('set_catalogue_sku',
         { p_kind: 'premium_bundle', p_id: data, p_sku: bundleForm.sku || null });
-      if (sErr) { setBundleErr(sErr.message); return; }
+      if (sErr) { setBundleBusy(false); setBundleErr(sErr.message); return; }
       const { error: rErr } = await supabase.rpc('set_catalogue_reward',
         { p_kind: 'premium_bundle', p_id: data, p_grants: bundleForm.grants_reward });
-      if (rErr) { setBundleErr(rErr.message); return; }
+      if (rErr) { setBundleBusy(false); setBundleErr(rErr.message); return; }
     }
-    setBundleForm(null); load();
+    setBundleBusy(false); setBundleForm(null); load();
   };
   const [allVouchers, setAllVouchers] = useState<any[]>([]);
   const emptyPkg = { id: null as string | null, name: '', sku: '', customer_price: '', paid_credit_amount: '',
@@ -271,20 +272,21 @@ const TherapyPage: React.FC = () => {
       p_bonus_mode: pkgForm.bonus_mode,
       p_bonus_value: pkgForm.bonus_value === '' ? 0 : Number(pkgForm.bonus_value),
     });
-    setPkgBusy(false);
-    if (error) { setPkgErr(error.message); return; }
+    if (error) { setPkgBusy(false); setPkgErr(error.message); return; }
     if (data) {
+      // As on a bundle above: Save changes this one from here on, with the date it has.
+      setPkgForm(f => (f && f.id === pkgForm.id && f.name === pkgForm.name ? { ...f, id: data as string, effective_from: effectiveFrom } : f));
       const { error: sErr } = await supabase.rpc('set_catalogue_sku',
         { p_kind: 'credit_package', p_id: data, p_sku: pkgForm.sku || null });
-      if (sErr) { setPkgErr(sErr.message); return; }
+      if (sErr) { setPkgBusy(false); setPkgErr(sErr.message); return; }
       // A Credit Package gives credit only (10 Nov 2026). The column's default
       // would switch the reward on for a new package, so every save switches it
       // off; sales already made keep the reward vouchers they came with.
       const { error: rErr } = await supabase.rpc('set_catalogue_reward',
         { p_kind: 'credit_package', p_id: data, p_grants: false });
-      if (rErr) { setPkgErr(rErr.message); return; }
+      if (rErr) { setPkgBusy(false); setPkgErr(rErr.message); return; }
     }
-    setPkgForm(null); load();
+    setPkgBusy(false); setPkgForm(null); load();
   };
   const bundleChanged = useChangedSinceOpened(!!bundleForm, bundleForm);
   const creditPkgChanged = useChangedSinceOpened(!!pkgForm, pkgForm);
