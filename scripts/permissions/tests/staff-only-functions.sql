@@ -452,6 +452,8 @@ declare
   -- is not staff: they filter on current_user_role(), user_has_store_access(),
   -- stock_history_*(), user_admin_role() and the like (inventory of 9 Oct 2026).
   c_filtered constant text[] := array[
+      -- 571: the customer box (only once 571 is in): an empty list, as from the customers table itself
+      'customer_picker(text,integer)',
       'credit_lot_allows_category(uuid,text)', 'credit_lot_policy_for(uuid)',
       'customer_stock_loans(uuid)',
       'dashboard_sales(text,date,date,uuid)', 'dashboard_sales_by_store(text,date,date)',
@@ -503,6 +505,7 @@ begin
       and not (not pg_temp.has_531() and x = 'confirm_affiliate_email_code(text)')
       and not (x = 'referral_booking_lookup(text,text,text)' and to_regprocedure('public.' || x) is null)
       and not (x = 'affiliate_portal_leaderboard(text)' and to_regprocedure('public.' || x) is null)
+      and not (x = 'customer_picker(text,integer)' and to_regprocedure('public.' || x) is null)
       and not (pg_temp.has_533() and x = any (pg_temp.sof_533_revoked()));
   -- 533: the two it closed are the service role's and the server's alone.
   if pg_temp.has_533() then
@@ -590,7 +593,10 @@ begin
         v_out := pg_temp.sof_try(v_login, v_sql);
         v_wrote := pg_temp.sof_writes() <> v_w;
         v_state := split_part(v_out, chr(9), 1);
-        v_seen := case when r.sig = any (c_catalogue) then replace(v_out, 'SOFX Product', '') else v_out end;
+        v_seen := case when r.sig = any (c_catalogue) then replace(v_out, 'SOFX Product', '')
+                       -- 571: it reads profiles as the caller, and the table shows everybody their own line
+                       when r.sig = 'app_lists(text[])' then replace(v_out, 'SOFX ' || v_login, '')
+                       else v_out end;
         n_calls := n_calls + 1;
         if not v_allowed and v_state <> '42501' then
           perform pg_temp.sof_fail(format('1: %s answered %s (not staff) with %s, not 42501 (arguments %s)',
@@ -799,6 +805,21 @@ begin
     -- 437 (AFF-SIGNUP-18): a phone-only join under another name checked as
     -- the same person
     ('same person, new affiliate', 'om', false, false, 'select public.confirm_affiliate_signup_same_person(gen_random_uuid(), ''SOFX'')::text'),
+    -- 571: the customer box, and the reads that bring one page's answers together. Those run as the caller, so a login that
+    -- is not staff gets empty parts and refusals inside the answer, and an Inventory Manager no customer; only where 571 is in
+    ('customer box',           'notinv~', true, true,  'select coalesce(string_agg(to_jsonb(x)::text, '',''), '''') from public.customer_picker(''SOFX'', 50) x'),
+    ('customer box, a phone',  'notinv~', true, true,  'select coalesce(string_agg(to_jsonb(x)::text, '',''), '''') from public.customer_picker(''491 578 957'', 1000) x'),
+    ('together: opened invoice', 'all~',  true, true,  'select public.invoice_open(@inv_a@)::text'),
+    ('together: its customer', 'notinv~', true, true,  'select public.invoice_open(@inv_a@, array[''invoice'', ''names'', ''customer'', ''items'', ''payments'', ''bill_to'', ''financial''])::text'),
+    ('together: Invoices list', 'notinv~', true, true, 'select public.invoice_list_view(p_search => ''SOFX-INV'')::text'),
+    ('together: the lists',    'all~',    true, true,  'select replace(public.app_lists(null)::text, coalesce((select full_name from public.profiles where id = auth.uid()), ''-''), '''')'),  -- without their own line
+    ('together: affiliates to exchange', 'notinv~', true, true, 'select public.app_lists(array[''exchange_affiliates''])::text'),
+    ('together: sales',        'all~',    true, false, 'select public.dashboard_sales_view(''day'')::text'),
+    ('together: the cards',    'all~',    true, true,  'select public.dashboard_cards()::text'),
+    ('together: Special',      'all~',    true, false, 'select public.special_page()::text'),
+    ('together: an event',     'all~',    true, false, 'select public.event_view(gen_random_uuid())::text'),
+    ('together: Exchanges',    'all~',    true, true,  'select public.exchanges_page()::text'),
+    ('together: Reports',      'all~',    true, true,  'select public.report_core()::text'),
     -- Transfers and stock loans (the person's own records, X-5)
     ('cancel a transfer',      'all',    false, false, 'select public.cancel_transfer_request(gen_random_uuid())::text'),
     ('take back a loan',       'all',    false, false, 'select public.return_stock_loan(gen_random_uuid(), ''[]'', null, null)::text'),
@@ -806,6 +827,8 @@ begin
   ) x(label, who, must_ok, shows_data, sql)
   loop
     continue when r.label like 'leaderboard%' and to_regprocedure('public.affiliate_leaderboard_staff(text)') is null;  -- before 550
+    continue when r.label like 'customer box%' and to_regprocedure('public.customer_picker(text,integer)') is null;     -- before 571
+    continue when r.label like 'together:%' and to_regprocedure('public.invoice_open(uuid,text[])') is null;
     v_may := case rtrim(r.who, '~')
       when 'all' then c_staff
       when 'a' then c_staff

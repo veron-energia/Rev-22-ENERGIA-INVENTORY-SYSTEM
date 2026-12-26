@@ -494,7 +494,10 @@ create temp table xcand as
                            'customer_match_candidates', 'purchased_therapy_units', 'report_discounts', 'report_foc_lines',
                            'therapy_recalculation_preview', 'therapy_closure_impact', 'therapy_list_page',
                            'activate_purchased_therapy', 'choose_therapy_benefit', 'reschedule_purchased_therapy',
-                           'record_document_printed', 'record_document_send'));
+                           'record_document_printed', 'record_document_send',
+                           -- 571: the customer box, and the reads that bring one page's answers together
+                           'customer_picker', 'invoice_open', 'invoice_list_view', 'app_lists', 'dashboard_sales_view',
+                           'dashboard_cards', 'special_page', 'event_view', 'exchanges_page', 'report_core'));
 create temp table xrun as select c.fn, pg_temp.callsql(c.oid) as q from xcand c;
 alter table xrun add column invm text, add column own text;
 update xrun set invm = pg_temp.as_('invm', q), own = pg_temp.as_('own', q);
@@ -504,6 +507,16 @@ select count(*) as x_n, count(*) filter (where invm like 'ERR%') as x_refused, c
 select pg_temp.check(:x_leaks = 0 and :x_n >= 140,
   format('X1 none of the %s functions gives an Inventory Manager a made-up customer''s or borrower''s name or phone (%s refused or failed; the Owner saw the names in %s): %s',
          :x_n, :x_refused, :x_owner_sees, coalesce((select string_agg(fn, ', ') from xrun where pg_temp.leaks(invm)), 'none')));
+-- 571's reads are among them, answered, and were not asked for nothing: where the page shows a customer, the Owner's answer has the
+-- made-up one (the opened invoice, the Invoices list, the FOC lines, the exchange's affiliates, the customer box).
+select to_regprocedure('public.invoice_open(uuid,text[])') is not null as x571_in \gset
+\if :x571_in
+select pg_temp.check((select count(*) filter (where invm like 'ok:%' and own like 'ok:%') from xrun
+                       where fn ~ '^(invoice_open|invoice_list_view|app_lists|dashboard_sales_view|dashboard_cards|special_page|event_view|exchanges_page|report_core)\(') = 9
+                     and (select count(*) from xrun where fn ~ '^(invoice_open|invoice_list_view|app_lists|dashboard_cards)\(' and pg_temp.leaks(own)) = 4
+                     and not exists (select 1 from xrun where fn ~ '^customer_picker\(' and (invm <> 'ok:' or not pg_temp.leaks(own))),
+  'X2 the nine reads of 571 and the customer box answer an Inventory Manager without a customer, the Owner with the made-up one');
+\endif
 
 -- ═════ G 540's fixed parts ═════
 \if :is_control
