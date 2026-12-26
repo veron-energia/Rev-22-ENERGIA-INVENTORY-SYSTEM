@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { shownPhone } from '../../../src/lib/customers/shownPhone.mjs';
 
 const page = readFileSync(new URL('../../../src/pages/InvoicesPage.tsx', import.meta.url), 'utf8');
+const list = readFileSync(new URL('../../../src/lib/invoices/listPage.ts', import.meta.url), 'utf8');
 
 test('a real number is shown as stored, trimmed', () => {
   assert.equal(shownPhone('+6591234567'), '+6591234567');
@@ -45,8 +46,9 @@ test('the phone shown is never a placeholder, and prefers the page\'s own read',
 });
 
 test('each page reads its own customers\' phones, by id, with the rows', () => {
-  assert.match(page, /supabase\.from\('customers'\)\.select\('id, phone'\)\.in\('id', slice\)/,
+  assert.match(list, /phones: about\(rows => rows\.map\(r => r\.customer_id\), ids => supabase\.from\('customers'\)\.select\('id, phone'\)\.in\('id', ids\)\)/,
     'the phone read asks for the id and the phone only, for named ids');
-  assert.match(page, /rememberNames\(res\.rows as any\[\]\);\s*void loadPhonesFor\(res\.rows\.map\(r => r\.customer_id\)\);/,
+  assert.match(page, /rememberNames\(res\.rows as any\[\]\);\s*showBeside\(res\.rows, reads\);/,
     'each loaded page must read its customers\' phones');
+  assert.match(page, /reads\.phones\.then\([\s\S]{0,260}setPhoneById\(/, 'and shows them');
 });

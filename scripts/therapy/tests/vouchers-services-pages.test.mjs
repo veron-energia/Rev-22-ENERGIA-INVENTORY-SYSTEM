@@ -98,7 +98,7 @@ const built = await build({
   loader: { '.css': 'empty' }, logLevel: 'silent',
   define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' },
   plugins: [{ name: 'stubs', setup(b) {
-    b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
+    b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
     b.onResolve({ filter: /(^|\/)context\/AuthContext$/ }, () => ({ path: 'auth', namespace: 'stub' }));
     b.onResolve({ filter: /^xlsx$/ }, () => ({ path: 'xlsx', namespace: 'stub' }));
     b.onLoad({ filter: /^supabase$/, namespace: 'stub' }, () => ({ loader: 'js', contents: `
@@ -150,6 +150,8 @@ globalThis.__sb = {
   },
   rpc(fn, args) {
     calls.push({ kind: 'rpc', fn, args });
+    // The customer picker then reads the table, as before 571.
+    if (fn === 'customer_picker') return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${fn}` } };
     const h = rpcs[fn];
     const out = typeof h === 'function' ? h(args) : h;
     return out ?? { data: null, error: null };

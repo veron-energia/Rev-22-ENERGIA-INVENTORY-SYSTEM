@@ -4,7 +4,7 @@
    Palette anchored on a deep teal-green (wellness brand) with warm accents.
    ===================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+/* The fonts (Inter, Space Grotesk) are asked for in index.html, together with this file (571). */
 
 :root {
   --bg: #f6f7f5;

@@ -49,7 +49,7 @@ test('editing an invoice brings back each person on its tickets by guest id', ()
   const branch = page.slice(start, start + 900);
   assert.match(branch, /detailEvent\?\.lines/);
   assert.match(branch, /guest_id: g\.guest_id/);
-  assert.match(page, /rpc\('invoice_event_guests', \{ p_invoice_id: inv\.id \}\)/, 'the detail loads the people with the lines');
+  assert.match(read('src/lib/invoices/openInvoice.ts'), /event_guests: \(\) => supabase\.rpc\('invoice_event_guests', of\)/, 'the detail loads the people with the lines');
 });
 
 test('a full day warns and never blocks the sale', () => {
@@ -58,7 +58,7 @@ test('a full day warns and never blocks the sale', () => {
 });
 
 test('the invoice shows its event, and staff can mark or unmark it', () => {
-  assert.match(page, /rpc\('invoice_events', \{ p_invoice_ids: wanted \}\)/);
+  assert.match(read('src/lib/invoices/listPage.ts'), /rpc\('invoice_events', \{ p_invoice_ids: ids \}\)/);
   assert.match(page, /rpc\('set_invoice_event'/);
   assert.match(page, /rpc\('clear_invoice_event'/);
   assert.match(page, /event_ticket: 'Event ticket'/, 'printed and shared documents name the kind');

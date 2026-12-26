@@ -9,6 +9,7 @@ import { useWaitingItems, WaitingItemsQuestion } from './WaitingItemsQuestion';
 import { type WaitingAnswers, unansweredItems, withWaitingAnswers } from '../../lib/special/waitingItems';
 import { stillOutAfter } from '../../lib/special/rentalFollows';
 import { calendarDate } from '../../lib/calendarDates';
+import type { InvoiceReads } from '../../lib/invoices/openInvoice';
 import { type AwaitingRental, type ReceiveChoice, NOT_BACK_YET, receiveHomeLabel, receiveRpcArgs,
   receivedText } from '../../lib/special/rentalReturn';
 import { APPROVAL_MESSAGES, canMoveUnusedCredit, loweredPaymentsTotal, methodsAllowedForPayment, refundWithinRole } from '../../lib/permissions/approvals';
@@ -52,7 +53,7 @@ type Options = { financial: Record<string, any>; sources: Source[]; benefits: Be
 /** All amounts are proposals: the locked database transaction rechecks capacity,
  * source ownership, benefit use and stock evidence before recording anything. */
 export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, methods, stores = [], onChanged,
-  requestedMode = null, requestedPaymentId = null, onRequestHandled, onActiveChange, usedValue = null, paymentLabel }: {
+  requestedMode = null, requestedPaymentId = null, onRequestHandled, onActiveChange, usedValue = null, paymentLabel, reads }: {
   invoiceId: string; canManage: boolean;
   /** 533 (M9, 20 Nov 2026): the signed-in role. A Manager records a refund only while the invoice's
    *  total refunded, this one included, stays at or under S$1,000; an Owner has no cap. Left out,
@@ -74,7 +75,11 @@ export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, meth
    *  here. The invoice view uses it to leave those entries alone when the
    *  invoice changes underneath them. */
   onActiveChange?: (active: boolean) => void;
+  /** 571: the reads the invoice came with, new with each load of it. Without
+   *  them the panel makes its own, again whenever the payments change. */
+  reads?: InvoiceReads['rest'];
 }) {
+  const loaded = reads ?? payments;
   const [options, setOptions] = useState<Options | null>(null);
   // 443: a payment named as the invoice names it (its credit's source).
   const payLabel = (paymentId: string, fallback: string) => (paymentLabel ? paymentLabel(paymentId, fallback) || fallback : fallback);
@@ -109,7 +114,7 @@ export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, meth
   const [dueTouched, setDueTouched] = useState(false);
   // 393: special products and rentals still waiting for a warehouse. A refund
   // asks, for each, whether the customer is still taking it.
-  const waitingItems = useWaitingItems(invoiceId, payments);
+  const waitingItems = useWaitingItems(invoiceId, loaded, reads);
   const [waitingAnswers, setWaitingAnswers] = useState<WaitingAnswers>({});
   // Every line going back in full closes the invoice, which cancels them all
   // without asking (the Owner, 6 Oct 2026).
@@ -126,23 +131,26 @@ export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, meth
   useEffect(() => {
     let cancelled = false;
     setOptions(null);
-    supabase.rpc('invoice_refund_options', { p_invoice_id: invoiceId }).then(({ data, error }) => {
+    void (reads?.refund_options ?? supabase.rpc('invoice_refund_options', { p_invoice_id: invoiceId })).then(({ data, error }) => {
       if (!cancelled) { setOptions(data); setError(error?.message || ''); }
     });
     return () => { cancelled = true; };
-  }, [invoiceId, payments]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoiceId, loaded]);
   // 458: a refund ends a rental out as a cancellation does (the whole invoice
   // or the rental's line refunded, or some of its machines), so the rentals
   // still with the customer are read for every invoice once its figures are
   // in, not only a cancelled one.
   const statusNow: string | undefined = options?.financial?.status;
-  const loadAwaiting = () => supabase.rpc('invoice_rentals_awaiting_return', { p_invoice_id: invoiceId })
-    .then(({ data, error }) => setAwaitingRentals(error ? [] : ((data as AwaitingRental[]) ?? [])));
+  const readAwaiting = () => supabase.rpc('invoice_rentals_awaiting_return', { p_invoice_id: invoiceId });
+  const showAwaiting = ({ data, error }: { data: any; error: any }) => setAwaitingRentals(error ? [] : ((data as AwaitingRental[]) ?? []));
   useEffect(() => {
     if (!canManage || !statusNow) { setAwaitingRentals([]); return; }
-    void loadAwaiting();
+    let live = true;
+    void (reads?.rentals_awaiting_return ?? readAwaiting()).then(answer => { if (live) showAwaiting(answer); });
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [invoiceId, canManage, statusNow, payments]);
+  }, [invoiceId, canManage, statusNow, loaded]);
   const close = () => { setMode(''); setReceiveFor(null); onRequestHandled?.(); onActiveChange?.(false); };
   const open = async (next: Mode) => {
     onActiveChange?.(true);
@@ -220,7 +228,7 @@ export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, meth
       setBusy(false);
       if (error) { setError(error.message); return; }
       const said = receivedText(receiveFor, receiveChoice.outcome, data);
-      close(); setReceivedNote(said); void loadAwaiting(); await onChanged();
+      close(); setReceivedNote(said); void readAwaiting().then(showAwaiting); await onChanged();
       return;
     }
     if (mode === 'refund_due' && dueProblem) { setError(dueProblem); return; }
@@ -470,6 +478,6 @@ export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, meth
         </button>
       </div>
     </div>}
-    {canManage && <InvoiceBenefitEvidenceReview invoiceId={invoiceId} onChanged={onChanged} />}
+    {canManage && <InvoiceBenefitEvidenceReview invoiceId={invoiceId} onChanged={onChanged} first={reads?.benefit_review} />}
   </section>;
 }

@@ -223,7 +223,7 @@ function createBackend(fx, who) {
       }
       if (this.kind === 'rpc') {
         const fn = b.handlers[this.name] ?? rpcs[this.name];
-        if (!fn) return { data: null, error: { message: `unknown rpc ${this.name}` } };
+        if (!fn) return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${this.name}` } };
         return { data: structuredClone(fn(this.args)), error: null };
       }
       // Row-level security filters a refused update or insert out: no error, no row.

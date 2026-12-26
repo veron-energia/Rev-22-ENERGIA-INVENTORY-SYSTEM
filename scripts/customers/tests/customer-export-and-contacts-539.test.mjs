@@ -12,6 +12,8 @@
 //   * no page or Edge Function asks public.profiles for select('*'), a bare select() or the three
 //     hidden columns, and the pages that read profiles name PROFILE_COLUMNS; the sign-in takes the
 //     login email from the session (so the pages work before and after 539);
+//   * the file's writer first, the rows after it: an export that can give no file asks for nothing,
+//     so the Audit Log does not name it (571);
 //   * without export_customers the export fails plainly and makes no file (the page-by-page
 //     fallback, which wrote no Audit Log entry, is gone now that 539 is live);
 //   * an Inventory Manager is offered no Customers page.
@@ -23,7 +25,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { partsThroughTheTest } from '../../ui/parts.mjs';
 
+const parts = partsThroughTheTest();
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'https://customers539.invalid', pretendToBeVisual: true });
 for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'HTMLTextAreaElement', 'Element',
@@ -58,8 +62,8 @@ const built = await build({
   bundle: true, write: false, format: 'esm', jsx: 'automatic', platform: 'browser',
   loader: { '.css': 'empty' }, logLevel: 'silent',
   define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' },
-  plugins: [{ name: 'stubs', setup(b) {
-    b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
+  plugins: [parts.plugin, { name: 'stubs', setup(b) {
+    b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
     b.onResolve({ filter: /(^|\/)context\/AuthContext$/ }, () => ({ path: 'auth', namespace: 'stub' }));
     b.onResolve({ filter: /^xlsx$/ }, () => ({ path: 'xlsx', namespace: 'stub' }));
     b.onLoad({ filter: /^supabase$/, namespace: 'stub' }, () => ({ loader: 'js',
@@ -103,7 +107,7 @@ function backend({ refuse = {}, missing = [] } = {}) {
       const rows = ALL.map(({ total_count, ...r }) => r);
       return { data: { customers: rows.length, rows }, error: null };
     }
-    return { data: null, error: { message: `unknown rpc ${name} (fixture)` } };
+    return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${name} (fixture)` } };
   };
   b.rpc = (name, args) => { b.calls.push({ rpc: name, args }); return Promise.resolve(answer(name, args)); };
   b.from = table => {
@@ -195,6 +199,22 @@ test('only an Owner or a Manager sees Export and Special Export', async () => {
   }
 });
 
+test('a writer of spreadsheets that cannot be had: no customer is asked for, so no export stands in the Audit Log; pressed again, one call and one file', async () => {
+  const b = await mount('owner');
+  const asked = () => b.calls.filter(c => c.rpc === 'export_customers').length;
+  const mend = parts.break('xlsx');
+  for (const name of ['Export Excel', 'Special Export']) {
+    await click(byText(name));
+    await click(modalExport());
+    assert.match(document.body.textContent, /Export failed: A part of the app could not be loaded\./);
+    assert.deepEqual([asked(), globalThis.__files.length], [0, 0], name);
+    if (name === 'Export Excel') await click(byText('Cancel'));
+  }
+  mend();
+  await click(modalExport());
+  assert.deepEqual([asked(), globalThis.__files.length], [1, 1]);
+});
+
 test('an Owner\'s export is one call to export_customers, with the filters and the dates, and the file holds its rows', async () => {
   const b = await mount('owner');
   const search = document.querySelector('input[placeholder^="Search name"]');
@@ -273,7 +293,7 @@ test('no page or Edge Function reads profiles with select(\'*\') or asks for a h
   const reads = [];
   for (const f of files) {
     const s = readFileSync(f, 'utf8');
-    for (const m of s.matchAll(/from\(['"]profiles['"]\)([\s\S]{0,400}?)(?:;|\n\s*\n)/g)) reads.push({ f: f.slice(REPO.length), chain: m[1] });
+    for (const m of s.matchAll(/from\(['"]profiles['"]\)([\s\S]{0,400}?)(?:;|,\n|\n\s*\n)/g)) reads.push({ f: f.slice(REPO.length), chain: m[1] });
   }
   assert.ok(reads.length >= 15, `found the reads (${reads.length})`);
   for (const r of reads) {

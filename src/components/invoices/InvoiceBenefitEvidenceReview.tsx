@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import type { PartAnswer } from '../../lib/partReads';
 
 type Benefit = {
   lot_id?: string;
@@ -39,9 +40,12 @@ const message = (error: unknown, fallback: string) => error && typeof error === 
   ? error.message : fallback;
 
 /** Historical paid values must come from reviewed evidence, never current prices. */
-export function InvoiceBenefitEvidenceReview({ invoiceId, onChanged }: {
+export function InvoiceBenefitEvidenceReview({ invoiceId, onChanged, first }: {
   invoiceId: string;
   onChanged: () => Promise<void>;
+  /** 571: the review as it came with the invoice, for its first showing (a new
+   *  one counts when that could not be read). */
+  first?: Promise<PartAnswer>;
 }) {
   const [lines, setLines] = useState<ReviewLine[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -52,24 +56,29 @@ export function InvoiceBenefitEvidenceReview({ invoiceId, onChanged }: {
   const [success, setSuccess] = useState('');
   const generation = useRef(0);
 
-  useEffect(() => {
+  const load = async () => {
     const current = ++generation.current;
     setLines([]); setDrafts({}); setSourceDrafts({}); setLoading(true); setSaving(''); setError(''); setSuccess('');
-    const load = async () => {
-      try {
-        const { data, error } = await supabase.rpc('invoice_benefit_review_options', { p_invoice_id: invoiceId });
-        if (error) throw error;
-        if (!data || !Array.isArray(data.lines)) throw new Error('The historical benefit review could not be loaded. Reopen this invoice to try again.');
-        if (generation.current === current) setLines(data.lines);
-      } catch (error) {
-        if (generation.current === current) setError(message(error, 'The historical benefit review could not be loaded. Reopen this invoice to try again.'));
-      } finally {
-        if (generation.current === current) setLoading(false);
-      }
-    };
+    try {
+      const { data, error } = await (first ?? supabase.rpc('invoice_benefit_review_options', { p_invoice_id: invoiceId }));
+      if (error) throw error;
+      if (!data || !Array.isArray(data.lines)) throw new Error('The historical benefit review could not be loaded. Reopen this invoice to try again.');
+      if (generation.current === current) setLines(data.lines);
+    } catch (error) {
+      if (generation.current === current) setError(message(error, 'The historical benefit review could not be loaded. Reopen this invoice to try again.'));
+    } finally {
+      if (generation.current === current) setLoading(false);
+    }
+  };
+  useEffect(() => {
     void load();
     return () => { generation.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoiceId]);
+  useEffect(() => {
+    if (first && error && lines.length === 0) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first]);
 
   const change = (lineId: string, patch: Partial<Draft>) => {
     setDrafts(previous => ({ ...previous, [lineId]: { ...(previous[lineId] || emptyDraft()), ...patch } }));

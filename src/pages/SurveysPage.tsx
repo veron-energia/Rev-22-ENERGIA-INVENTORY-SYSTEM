@@ -6,12 +6,17 @@ import { useAuth } from '../context/AuthContext';
 import { Store, SurveyLink, isOwnerOrManager } from '../types';
 import { Modal } from '../components/ui';
 import { useChangedSinceOpened } from '../hooks/useChangedSinceOpened';
-import SurveyDetailModal from '../components/SurveyDetailModal';
+import { useResetOnChange } from '../hooks/useResetOnChange';
 import type { SurveyCustomer, SurveyStoreOption } from '../components/SurveyDetailModal';
+import { windowOnDemand } from '../components/partOnDemand';
+import { fetchWhenIdle, onDemand } from '../lib/onDemand';
 import SourceOptionsModal from '../components/SourceOptionsModal';
 import SurveyHoldsPanel, { HeldForm } from '../components/SurveyHoldsPanel';
 import { linkExpiryFromDay, linkStatus, sgDate, sgDateTime } from '../lib/survey/links.mjs';
 import { RefreshCw, Plus, QrCode, Copy, ClipboardList, Search, Link2, Check, Eye } from 'lucide-react';
+
+const surveyWindow = onDemand(() => import('../components/SurveyDetailModal'));
+const SurveyDetailModal = windowOnDemand(surveyWindow, 'Survey');
 
 const randomToken = () => {
   const a = new Uint8Array(16);
@@ -31,6 +36,7 @@ const SurveysPage: React.FC = () => {
   // Inventory Manager's (the server refuses them all, 406 and 419), so they
   // are not offered Start survey, Open or Remarks.
   const canOpenSurvey = profile?.role !== 'inventory_manager';
+  useEffect(() => (canOpenSurvey ? fetchWhenIdle(surveyWindow) : undefined), [canOpenSurvey]);
   const [tab, setTab] = useState<'submissions' | 'to_match' | 'links'>('submissions');
   // 433: QR forms the server held for staff instead of making a second
   // customer. null until the server answers (and before 433 is applied, or
@@ -91,7 +97,7 @@ const SurveysPage: React.FC = () => {
     const t = setTimeout(() => { setCustDebounced(custSearch); setCustPage(0); }, 300);
     return () => clearTimeout(t);
   }, [custSearch]);
-  useEffect(() => { setCustPage(0); }, [custFilter]);
+  useResetOnChange([custFilter], () => setCustPage(0));
 
   // CUSTOMERS-5: every customer opens the same consultant window. With no
   // survey yet, nothing is made until the first real save in that window, so

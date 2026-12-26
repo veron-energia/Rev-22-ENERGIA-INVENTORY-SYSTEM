@@ -382,6 +382,37 @@ test('CUSTOMERS-14: a survey that cannot be opened says why', async () => {
   } finally { ui.close(); }
 });
 
+test('571: the survey and its notes are asked for together and shown together; no notes for a survey that cannot be opened', async () => {
+  const note = { id: 'n-1', created_at: '2026-10-02T02:00:00Z', author: 'Owner', acidity_result: null, health_goals: 'Asleep by ten',
+                 remarks_condition: null, remarks_recommendation: null };
+  for (const detailError of [null, 'Your role cannot do this.']) {
+    const db = makeDb({ detailError });
+    const answer = db.sb.rpc;
+    let arrives;
+    const survey = new Promise(r => { arrives = r; });
+    db.sb.rpc = async (name, args) => {
+      const a = await answer(name, args);
+      if (name === 'health_survey_detail') await survey;
+      return name === 'consultant_notes_for' ? { data: [note], error: null } : a;
+    };
+    const ui = await mount('owner', { surveyId: 'hs-1' }, db);
+    try {
+      assert.deepEqual(ui.calls('consultant_notes_for').map(c => c.args), [{ p_survey_id: 'hs-1', p_customer_id: null }],
+        'asked while the survey is still on its way');
+      assert.doesNotMatch(ui.text(), /Asleep by ten/, 'and not shown before it');
+      await act(async () => { arrives(); await new Promise(r => setTimeout(r, 10)); });
+      if (detailError) {
+        assert.match(ui.text(), /The survey could not be opened: Your role cannot do this\./);
+        assert.doesNotMatch(ui.text(), /Asleep by ten/);
+      } else {
+        assert.match(ui.text(), /Bea Testtwo[^]*Consultant notes timeline[^]*Asleep by ten/);
+        assert.equal(ui.$('[data-review="goals"]').value, 'Sleep', 'the boxes hold the saved review, not the note');
+      }
+      assert.equal(ui.calls('health_survey_detail').length + ui.calls('consultant_notes_for').length, 2, 'each asked once');
+    } finally { ui.close(); }
+  }
+});
+
 test('CUSTOMERS-14: another store\'s signed PDF is explained, not offered', async () => {
   const db = makeDb({ extra: { has_pdf: false, pdf_other_store: true } });
   const ui = await mount('staff', { surveyId: 'hs-1' }, db);

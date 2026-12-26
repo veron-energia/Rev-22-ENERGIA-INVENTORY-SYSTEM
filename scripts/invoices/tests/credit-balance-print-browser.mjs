@@ -240,6 +240,8 @@ const mock = `export const supabase = (() => {
       case 'invoice_action_plan': return { data: structuredClone(((window.__plans || {})[args.p_invoice_id] || {})[args.p_action] ?? null), error: null };
       case 'my_assigned_store_id': return { data: window.__profile.role === 'staff' ? 'store' : null, error: null };
       case 'my_assigned_stores': return { data: window.__profile.role === 'staff' ? [{ store_id: 'store', store_name: 'Test Store', is_default: true }] : [], error: null };
+      // As the database answers without 571: the customer box then reads the customers itself.
+      case 'customer_picker': return { data: null, error: { code: 'PGRST202', message: 'no such function' } };
       default: return { data: null, error: null };
     }
   }
@@ -261,7 +263,8 @@ const mock = `export const supabase = (() => {
 })();`;
 
 const built = await build({
-  stdin: { contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {BrowserRouter} from 'react-router-dom';import InvoicesPage from './src/pages/InvoicesPage';createRoot(document.getElementById('root')).render(<BrowserRouter><InvoicesPage/></BrowserRouter>);`, resolveDir: process.cwd(), loader: 'tsx' },
+  // jspdf first: the page fetches it only when a PDF is made, and the test measures with it from the start.
+  stdin: { contents: `import 'jspdf';import React from 'react';import {createRoot} from 'react-dom/client';import {BrowserRouter} from 'react-router-dom';import InvoicesPage from './src/pages/InvoicesPage';createRoot(document.getElementById('root')).render(<BrowserRouter><InvoicesPage/></BrowserRouter>);`, resolveDir: process.cwd(), loader: 'tsx' },
   bundle: true, define: { 'import.meta.env': '{}' }, format: 'iife', write: false,
   plugins: [{ name: 'isolated-fixtures', setup(b) {
     b.onResolve({ filter: /(?:^|\/)supabase$/ }, () => ({ path: 'db', namespace: 'fixture' }));
@@ -601,14 +604,17 @@ try {
     new BroadcastChannel('energia:invoices').postMessage({ type: 'invoices-changed', ids: ['topay'], from: 'another-tab' });
   }, T0);
   const reloadAt = Date.now();
-  // The reload has read the row back and opened the invoice from its full row:
-  // the paid invoice is on screen, and its payments are still on their way.
-  await page.waitForFunction(() => window.__reads.filter(r => r.table === 'invoices' && r.id === 'topay' && r.done).length === 2
-    && window.__reads.some(r => r.table === 'invoice_payments' && r.id === 'topay' && !r.done) && !!modalButton('Correct Invoice'));
+  // The reload has read the row back, and its payments are still on their way.
+  // The screen has the invoice as it was, unpaid, until all of it is in (571);
+  // before 571 it had the paid invoice already, with the unpaid one's rows.
+  await page.waitForFunction(() => { const own = window.__reads.filter(r => r.table === 'invoices' && r.id === 'topay');
+    return own.length > 0 && own.every(r => r.done) && window.__reads.some(r => r.table === 'invoice_payments' && r.id === 'topay' && !r.done); });
+  await page.waitForTimeout(100);
+  const changes = await page.evaluate(() => ['Correct Invoice', 'Edit Invoice'].filter(name => !!modalButton(name)));
   ok('while the open invoice reloads, Print, PDF, Image, WhatsApp and Email are off',
     (await copyButtonsOff(page)).every(off => off === true), JSON.stringify(await copyButtonsOff(page)));
-  ok('and so is Correct Invoice, saying why',
-    JSON.stringify(await buttonState(page, 'Correct Invoice')) === JSON.stringify({ disabled: true, title: 'Loading this invoice…' }));
+  ok('and so is the button that changes the invoice, saying why', changes.length === 1
+    && JSON.stringify(await buttonState(page, changes[0])) === JSON.stringify({ disabled: true, title: 'Loading this invoice…' }), changes.join());
   ok('its own rows stay on screen meanwhile', (await page.locator('.modal').innerText()).includes('Long Energia Socks'));
   const printsBeforeReload = await page.evaluate(() => window.__printed.length);
   await page.evaluate(() => modalButton('Print').click());
@@ -630,13 +636,16 @@ try {
 
   // ---- ...from the moment the reload starts ------------------------------------
   // The same, with the open invoice's own row slow to come back (1 s a read).
-  // The reload reads the row back by its id, then opens the invoice from its
-  // full row. All that while the screen still has the invoice as it was —
+  // The reload reads the row back by its id (before 571 twice, one after the
+  // other). All that while the screen still has the invoice as it was —
   // unpaid, no wallet payment — and a copy reads the balance as it is now: a
   // copy made then would say unpaid beside a balance already spent on it.
   /** Each read of an invoice's own row since window.__reads was cleared: true once it has answered. */
   const rowReads = (p, id) => p.evaluate(i => window.__reads.filter(r => r.table === 'invoices' && r.id === i).map(r => r.done), id);
   const rowReadsSent = (p, id, n) => p.waitForFunction(([i, k]) => window.__reads.filter(r => r.table === 'invoices' && r.id === i).length >= k, [id, n]);
+  /** The row is read a second time (before 571), or the buttons are on again: whichever comes first. True: a second time. */
+  const readAgain = async (p, id) => { await p.waitForFunction(i => window.__reads.filter(r => r.table === 'invoices' && r.id === i).length >= 2
+    || (!!modalButton('Print') && !modalButton('Print').disabled), id); return (await rowReads(p, id)).length >= 2; };
   await view(page, 'elsewhere');
   await page.evaluate(t0 => {
     const ix = window.__tables.invoices.findIndex(i => i.id === 'elsewhere');
@@ -660,15 +669,14 @@ try {
   await page.waitForTimeout(100);
   ok('a press on Print then opens nothing',
     await page.evaluate(n => window.__printed.length === n && !window.__calls.some(c => c.name === 'window.open'), printsBeforeSlow));
-  // The row is back; the reload now opens the invoice, reading its full row.
-  await rowReadsSent(page, 'elsewhere', 2);
-  ok('still off while the reload opens the invoice from its full row',
+  // Before 571 the row is back now, and the reload opens the invoice, reading its full row.
+  if (await readAgain(page, 'elsewhere')) ok('still off while the reload opens the invoice from its full row',
     JSON.stringify(await rowReads(page, 'elsewhere')) === '[true,false]' && (await copyButtonsOff(page)).every(off => off === true)
       && (await buttonState(page, 'Edit Invoice'))?.disabled === true,
     JSON.stringify([await rowReads(page, 'elsewhere'), await copyButtonsOff(page), await buttonState(page, 'Edit Invoice')]));
   await page.waitForFunction(() => !!modalButton('Print') && !modalButton('Print').disabled);
   ok('they come on once the reload is in, and not before',
-    Date.now() - slowAt >= 1900 && (await rowReads(page, 'elsewhere')).every(Boolean) && (await copyButtonsOff(page)).every(off => off === false)
+    Date.now() - slowAt >= 1000 * (await rowReads(page, 'elsewhere')).length - 100 && (await rowReads(page, 'elsewhere')).every(Boolean) && (await copyButtonsOff(page)).every(off => off === false)
       && JSON.stringify(await buttonState(page, 'Correct Invoice')) === JSON.stringify({ disabled: false, title: CORRECT_TITLE }));
   html = await print(page);
   ok('and the copy is the invoice as it is now: paid, from the wallet, with the S$250.00 left after it',
@@ -681,8 +689,8 @@ try {
 
   // ---- Record Payment on this tab: the copies wait from the read-back -----------
   // The payment is in once the server says so, but the screen has the unpaid
-  // invoice until its row is read back (1 s), and then it is opened from its
-  // full row (1 s more). A copy made in between would leave the payment out.
+  // invoice until its row is read back (1 s; before 571 it was then opened from
+  // its full row, 1 s more). A copy made in between would leave the payment out.
   await view(page, 'payhere');
   await page.getByRole('button', { name: 'Payment method', exact: true }).first().click();
   await page.getByRole('combobox', { name: 'Search payment method' }).fill('cash');
@@ -701,12 +709,11 @@ try {
   await page.waitForTimeout(100);
   ok('a press on Print then opens nothing',
     await page.evaluate(n => window.__printed.length === n && !window.__calls.some(c => c.name === 'window.open'), printsBeforePaid));
-  await rowReadsSent(page, 'payhere', 2);
-  ok('and while it is opened again from its full row',
+  if (await readAgain(page, 'payhere')) ok('and while it is opened again from its full row',
     JSON.stringify(await rowReads(page, 'payhere')) === '[true,false]' && (await copyButtonsOff(page)).every(off => off === true),
     JSON.stringify([await rowReads(page, 'payhere'), await copyButtonsOff(page)]));
   await page.waitForFunction(() => !!modalButton('Print') && !modalButton('Print').disabled);
-  ok('they come on once it is back', Date.now() - payAt >= 1900 && (await rowReads(page, 'payhere')).every(Boolean)
+  ok('they come on once it is back', Date.now() - payAt >= 1000 * (await rowReads(page, 'payhere')).length - 100 && (await rowReads(page, 'payhere')).every(Boolean)
     && (await copyButtonsOff(page)).every(off => off === false));
   html = await print(page);
   ok('and the copy has the payment just recorded', count(html, '<b class="statusword">PAID</b>') === 2 && count(html, '<strong>S$100.00</strong>') === 2,
@@ -714,7 +721,8 @@ try {
   await page.evaluate(() => { window.__slowFor = {}; });
 
   // ---- The Bill To source is printed: the buttons wait for it as well -----------
-  // Everything else of Ben's invoice is in at once; only its Bill To answer is slow.
+  // Everything else of Ben's invoice answers at once; only its Bill To answer is slow
+  // (since 571 the rest is put on the screen together with it).
   await page.evaluate(() => { window.__billTo = { cash: 'Ben Source' }; window.__billToDelayFor = { cash: 1500 }; window.__calls.length = 0; });
   await page.getByRole('button', { name: 'Close', exact: true }).first().click();
   const billToAt = Date.now();
@@ -722,8 +730,8 @@ try {
   await page.waitForFunction(() => document.querySelector('.modal')?.innerText.includes('INV-T-cash'));
   await page.waitForFunction(() => window.__calls.some(c => c.name === 'invoice_financial_position'));
   await page.waitForTimeout(600);
-  ok('while its Bill To answer is on its way, the copy buttons stay off, though its rows are in',
-    (await copyButtonsOff(page)).every(off => off === true) && (await page.locator('.modal').innerText()).includes('Long Energia Socks'),
+  ok('while its Bill To answer is on its way, the copy buttons stay off',
+    (await copyButtonsOff(page)).every(off => off === true),
     JSON.stringify(await copyButtonsOff(page)));
   await page.waitForFunction(() => !modalButton('Print').disabled);
   ok('and come on when it answers', Date.now() - billToAt >= 1400);
@@ -1212,13 +1220,20 @@ try {
   }
 
   // ---- W4-B04-IM-ADD-CUSTOMER (the Owner, 18 Oct 2026) ------------------------
-  // New Invoice's own Add customer button: Owners, Managers and Staff see it;
-  // Inventory Managers do not, and still search and pick a customer on file.
+  // New Invoice's own Add customer button: Owners, Managers and Staff see it.
+  // Inventory Managers make no invoices since 540 (stock only): they are not
+  // offered New Invoice at all.
   const inventoryManager = { id: 'im', full_name: 'Test Inventory Manager', role: 'inventory_manager', ...common };
   const manager = { id: 'mgr', full_name: 'Test Manager', role: 'manager', ...common };
   tables.profiles.push(inventoryManager, manager);
   for (const [who, profile, shown] of [['an Owner', owner, true], ['a Manager', manager, true], ['Staff', staff, true], ['an Inventory Manager', inventoryManager, false]]) {
     const np = await openPage(profile);
+    if (!shown) {
+      ok(`${who} is not offered New Invoice`, (await np.getByRole('button', { name: 'New Invoice', exact: true }).count()) === 0);
+      ok(`no browser errors (${who})`, np.errors.length === 0, np.errors.join(' | '));
+      await np.context().close();
+      continue;
+    }
     await np.getByRole('button', { name: 'New Invoice', exact: true }).click();
     const field = np.locator('.customer-with-add');
     await field.waitFor();
@@ -1232,10 +1247,9 @@ try {
 
   // The same rule in the split panels (a Credit Package or a Premium Bundle
   // divided across customers): each row's + opens the same Add a customer
-  // window, so an Inventory Manager is not shown it either, and still picks
-  // each row's customer from those on file. The button that only adds a row
-  // says 'Add another person', not 'Add Customer'.
-  for (const [who, profile, shown] of [['an Owner', owner, true], ['a Manager', manager, true], ['Staff', staff, true], ['an Inventory Manager', inventoryManager, false]]) {
+  // window. The button that only adds a row says 'Add another person', not
+  // 'Add Customer'.
+  for (const [who, profile, shown] of [['an Owner', owner, true], ['a Manager', manager, true], ['Staff', staff, true]]) {
     const np = await openPage(profile);
     await np.evaluate(() => { window.__splitOffers = {
       packages: [{ id: 'pkg', name: 'Fixture Credit Package', code: 'FCP', customer_price: 500 }],
@@ -1470,8 +1484,7 @@ try {
     await set443(p, { __sourcesDelay: 2500 });
     const openedAt443 = Date.now();
     await row(p, 'INV-T-eve-paid').getByRole('button', { name: 'View', exact: true }).click();
-    await p.waitForFunction(() => document.querySelector('.modal')?.innerText.includes('INV-T-eve-paid')
-      && document.querySelector('.modal')?.innerText.includes('Long Energia Socks'));
+    await p.waitForFunction(() => document.querySelector('.modal')?.innerText.includes('INV-T-eve-paid'));
     await p.waitForTimeout(500);
     ok('443: while the payments\' sources are on their way, Print, PDF, Image, WhatsApp and Email are off',
       (await copyButtonsOff(p)).every(off => off === true), JSON.stringify(await copyButtonsOff(p)));
@@ -1495,7 +1508,7 @@ try {
     }, T0);
     const reloadAt443 = Date.now();
     await p.waitForFunction(() => !!modalButton('Print') && modalButton('Print').disabled);
-    await p.waitForFunction(() => document.querySelector('.modal')?.innerText.includes('Wallet — Paid Credit'));
+    await p.waitForTimeout(500);
     ok('443: while the reload\'s sources are on their way, the copies are off', (await copyButtonsOff(p)).every(off => off === true));
     await p.waitForFunction(() => !!modalButton('Print') && !modalButton('Print').disabled);
     html = await print(p);

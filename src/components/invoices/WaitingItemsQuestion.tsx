@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import type { InvoiceReads } from '../../lib/invoices/openInvoice';
 import { type WaitingAnswers, type WaitingItem, waitingItemLabel, waitingItemsFromRows } from '../../lib/special/waitingItems';
 import './invoice-controls.css';
 
 /** The invoice's special sales and rentals still waiting for a warehouse
  *  (393). Empty when there are none, or when they cannot be read: without an
  *  answer the database still applies its own rule (cancelled only when the
- *  item's line goes back in full). */
-export function useWaitingItems(invoiceId: string, reloadKey?: unknown): WaitingItem[] {
+ *  item's line goes back in full). With `reads`, those the invoice came with. */
+export function useWaitingItems(invoiceId: string, reloadKey?: unknown, reads?: InvoiceReads['rest']): WaitingItem[] {
   const [items, setItems] = useState<WaitingItem[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -15,8 +16,8 @@ export function useWaitingItems(invoiceId: string, reloadKey?: unknown): Waiting
       try {
         const cols = 'id,status,warehouse_id,source_store_id,invoice_item_id,special_products(name)';
         const [sales, rentals] = await Promise.all([
-          supabase.from('special_sales').select(`${cols},sale_no`).eq('invoice_id', invoiceId),
-          supabase.from('rentals').select(`${cols},rental_no`).eq('invoice_id', invoiceId),
+          reads?.waiting_sales ?? supabase.from('special_sales').select(`${cols},sale_no`).eq('invoice_id', invoiceId),
+          reads?.waiting_rentals ?? supabase.from('rentals').select(`${cols},rental_no`).eq('invoice_id', invoiceId),
         ]);
         if (!cancelled) setItems(waitingItemsFromRows((sales as any)?.data, (rentals as any)?.data));
       } catch {

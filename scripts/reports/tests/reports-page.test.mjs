@@ -69,7 +69,7 @@ const built = await build({
   loader: { '.css': 'empty' }, logLevel: 'silent',
   define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' },
   plugins: [{ name: 'stubs', setup(b) {
-    b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
+    b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
     b.onResolve({ filter: /(^|\/)context\/AuthContext$/ }, () => ({ path: 'auth', namespace: 'stub' }));
     b.onResolve({ filter: /^xlsx$/ }, () => ({ path: 'xlsx', namespace: 'stub' }));
     b.onLoad({ filter: /^supabase$/, namespace: 'stub' }, () => ({ loader: 'js',
@@ -295,7 +295,8 @@ function createBackend(fx) {
       await Promise.resolve();
       if (b.failures.has(this.name)) return { data: null, error: { message: b.failures.get(this.name) } };
       const src = this.kind === 'table' ? tables[this.name] : rpcs[this.name]?.(this.args);
-      if (!src) return { data: null, error: { message: `unknown ${this.kind} ${this.name}` } };
+      // As PostgREST answers: this database has none of the combined reads (571), so the page makes its own.
+      if (!src) return { data: null, error: { code: this.kind === 'table' ? 'PGRST205' : 'PGRST202', message: `unknown ${this.kind} ${this.name}` } };
       if (!Array.isArray(src)) return { data: src, error: null };
       let rows = src.filter(r => this.filters.every(f => f(r)));
       if (this.orders.length) rows = [...rows].sort((x, y) => {
@@ -848,48 +849,65 @@ test('396: Sales by Service Staff counts rental late fees in revenue, credits th
 // ── 427 (REPORTS-9, REPORTS-16, REPORTS-13) ──────────────────────────────────
 test('427: only the customers the reports name are read, and only the columns they show', async () => {
   await mount({ fixture: makeFixture({ extraCustomers: 1000 }) });
-  const reads = callsOf('customers');
-  assert.ok(reads.length > 0, 'customers are read');
-  for (const c of reads) {
+  const fx = makeFixture();
+  const buyers = fx.invoices.map(i => i.customer_id), referrers = fx.commissions.map(c => c.referrer_customer_id);
+  const ids = list => [...new Set(list.filter(Boolean))].sort();
+  /** The people asked for since `from`, each request checked. */
+  const asked = from => ids(callsOf('customers').slice(from).flatMap(c => {
     assert.equal(c.cols, 'id,full_name,phone,date_of_birth,gender,gender_other,occupation', 'only the columns the reports show');
     assert.equal(c.ins.length, 1, 'by id');
     assert.ok(c.ins[0][1].length <= 200, 'at most 200 ids a request');
-  }
-  const asked = new Set(reads.flatMap(c => c.ins[0][1]));
-  const fx = makeFixture();
-  const named = new Set([...fx.invoices.map(i => i.customer_id), ...fx.commissions.map(c => c.referrer_customer_id)].filter(Boolean));
-  assert.deepEqual([...asked].sort(), [...named].sort(), 'the buyers and referrers, not the 1,006 customers');
+    return c.ins[0][1];
+  }));
+  assert.equal(callsOf('customers').length, 0, 'nobody is read before a report that names people is opened (571)');
   await selectTab('Customers');
+  assert.deepEqual(asked(0), ids(buyers), 'the buyers, not the 1,006 customers');
   assert.equal(dataRows(0).length, 6);
   assert.deepEqual(dataRows(0).find(r => r[0] === 'Customer 02').slice(1, 3), ['+65 9123 0002', '15/01/1990'],
     'the phone, and the date of birth as stored, day first (no shift west of UTC)');
+  const before = callsOf('customers').length;
   await selectTab('Commission');
+  assert.deepEqual(asked(before), ids([...buyers, ...referrers]), 'the buyers and referrers');
   assert.ok(dataRows(0).some(r => r[0] === 'Deleted customer'), 'a referrer the table no longer returns is still "Deleted customer"');
 });
 
-test('427: a failed customer read fails the load; it is never a partial list', async () => {
+test('427: a failed customer read fails the report that names them; it is never a partial list', async () => {
   await mount({ setup: b => b.failures.set('customers', 'customers failed') });
-  assert.equal(headline(), 'unavailable');
-  assert.ok(alerts().some(a => a.includes('customers failed')));
-});
-
-test('427: the period reports load once when the page opens, again on Refresh and on a new period', async () => {
-  await mount();
-  for (const rpc of ['report_pricing', 'report_discounts', 'report_foc_lines', 'report_foc_summary', 'report_sales_reconciliation',
-                     'report_sales_by_service_staff']) {
-    assert.equal(callsOf(rpc).length, 1, `${rpc} is read once at open, after the invoice records`);
+  for (const label of ['Customers', 'Commission', 'Sales by Referrer']) {
+    await selectTab(label);
+    assert.ok(alerts().some(a => a.includes('customers failed')), label);
+    assert.ok(text().includes('The complete report is unavailable'), label);
+    assert.equal(dataRows(0).length, 0, label);
   }
-  await click(button('Refresh')); await tick();
-  assert.equal(callsOf('report_pricing').length, 2, 'Refresh reads them again');
-  await setDate(0, '2026-09-01');
-  assert.equal(callsOf('report_pricing').length, 3, 'a new period reads them again');
+  await selectTab('Sales by Store');
+  assert.equal(headline(), 'S$2260.00', 'the invoice records do not need them (571)');
+  assert.deepEqual(alerts(), []);
 });
 
-test('427: while the invoice records load the period reports wait; if they fail the period tabs say so', async () => {
+test('427: a period report loads once when its tab opens (571), again on Refresh and on a new period', async () => {
+  const reports = { Pricing: ['report_pricing'], Discounts: ['report_discounts'], FOC: ['report_foc_lines', 'report_foc_summary'],
+    'Sales Reconciliation': ['report_sales_reconciliation'], 'Sales by Service Staff': ['report_sales_by_service_staff'] };
+  const count = () => Object.values(reports).flat().map(rpc => callsOf(rpc).length);
+  await mount();
+  assert.deepEqual(count(), [0, 0, 0, 0, 0, 0], 'none is read for a tab that is not open');
+  for (const label of Object.keys(reports)) { await selectTab(label); await selectTab('Sales by Store'); await selectTab(label); }
+  assert.deepEqual(count(), [1, 1, 1, 1, 1, 1], 'each is read once, when its tab opens');
+  await selectTab('Pricing');
+  await click(button('Refresh')); await tick();
+  assert.equal(callsOf('report_pricing').length, 2, 'Refresh reads it again');
+  await setDate(0, '2026-09-01');
+  assert.equal(callsOf('report_pricing').length, 3, 'a new period reads it again');
+  assert.deepEqual(count().slice(1), [1, 1, 1, 1, 1], 'and nothing for the tabs that are not open');
+});
+
+test('427: while the invoice records load a period tab waits for them; if they fail it says so', async () => {
   await mount({ setup: b => b.held.add('invoice_sales_ledger') });
-  assert.equal(callsOf('report_pricing').length, 0, 'nothing period-based is read before the invoice records answer');
-  backend.release(); await tick();
+  await selectTab('Pricing');
   assert.equal(callsOf('report_pricing').length, 1);
+  assert.ok(spinning() && dataRows(0).length === 0, 'its own report is in, the invoice records are not');
+  backend.release(); await tick();
+  assert.ok(!spinning() && dataRows(0).length > 0);
+  assert.equal(callsOf('report_pricing').length, 1, 'once, not once before the records and again after them');
   await mount({ setup: b => b.failures.set('invoice_sales_ledger', 'ledger failed') });
   await selectTab('Pricing');
   assert.ok(!spinning(), 'no spinner forever');

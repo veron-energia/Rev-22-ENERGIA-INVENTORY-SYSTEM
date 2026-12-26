@@ -6,12 +6,16 @@ import SignaturePad from '../components/SignaturePad';
 import PhoneInput from '../components/PhoneInput';
 import LeaveFormDialog from '../components/survey/LeaveFormDialog';
 import { useNavigationGuard } from '../hooks/useNavigationGuard';
+import { fetchWhenIdle, onDemand } from '../lib/onDemand';
 import {
   FIELD_ORDER, makeInitialForm, parseDob, isSurveyDirty, validateSurvey, mapServerError, sgDate, SURVEY_LIMITS,
   type SurveyField, type SurveyFormState,
 } from '../lib/survey/form.mjs';
 import { Leaf, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
 import '../styles/survey.css';
+
+/** What makes the signed PDF, in a file of its own (571). */
+const surveyPdf = onDemand(() => import('../lib/surveyPdf'));
 
 // Category order as printed on the form.
 const CATS = ['Pain', 'Sleep', 'Stress', 'Immune System & Other Health Issues'];
@@ -187,6 +191,9 @@ const PublicSurveyPage: React.FC = () => {
     () => isSurveyDirty({ form: f, dob, ticks, phoneTouched }, initialForm),
     [f, dob, ticks, phoneTouched, initialForm],
   );
+  // Whoever has begun will need it at Submit, and by then a new version of the app may
+  // have taken its file away (571).
+  useEffect(() => (dirty ? fetchWhenIdle(surveyPdf) : undefined), [dirty]);
   const guardActive = done === null && (dirty || busy);
   const onBlockedPop = useCallback(() => setLeaveOpen(true), []);
   const { confirmLeave } = useNavigationGuard({ when: guardActive, onBlockedPop });
@@ -296,7 +303,7 @@ const PublicSurveyPage: React.FC = () => {
     let pdf: string | null = null;
     let pdfError: string | null = null;
     try {
-      const { buildSurveyPdf } = await import('../lib/surveyPdf');
+      const { buildSurveyPdf } = await surveyPdf.load();
       pdf = buildSurveyPdf({
         store_name: link.store_name,
         // 530: a link's event wins over one typed (the server keeps the link's).

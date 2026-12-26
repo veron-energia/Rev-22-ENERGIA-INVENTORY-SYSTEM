@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
 import { Download } from 'lucide-react';
 import { Modal } from './ui';
 import { calendarDate, calendarDateInRange } from '../lib/calendarDates';
 import { sortExportRows } from '../lib/excelSort.mjs';
+import { spreadsheets, type Spreadsheets } from '../lib/spreadsheets';
 
 /**
  * Shared Excel export.
@@ -89,7 +89,7 @@ export function ExcelExportButton<T>({
     return rows.filter(r => calendarDateInRange(dateOf(r), from, to, dateTimeZone));
   }, [rows, dateOf, from, to, dateTimeZone]);
 
-  const write = (data: T[]) => {
+  const write = (data: T[], XLSX: Spreadsheets) => {
     const cols = activeColumns.length > 0 ? activeColumns : columns;
 
     // Sort by the chosen column (lib/excelSort): numbers and dates by value,
@@ -125,7 +125,12 @@ export function ExcelExportButton<T>({
   const [busy, setBusy] = useState(false);
   const [exportError, setExportError] = useState('');
 
-  const collect = async (): Promise<T[]> => (fetchAll ? await fetchAll({ from, to }) : rows);
+  /** The writer first, and only then the rows: an export of customers is written to the
+   *  Audit Log as they are read, and it must not name an export that gave no file. */
+  const collect = async (): Promise<[T[], Spreadsheets]> => {
+    const XLSX = await spreadsheets.load();
+    return [fetchAll ? await fetchAll({ from, to }) : rows, XLSX];
+  };
 
   const applyRange = (data: T[]) => {
     if (!dateOf || (!from && !to)) return data;
@@ -140,10 +145,12 @@ export function ExcelExportButton<T>({
         setPicked(columns.map(c => c.header));
         setSortBy(''); setSortDir('asc');
       }
-      setOpen(true); return;
+      setOpen(true);
+      spreadsheets.load().catch(() => undefined);   // on its way while the choice is made; said at Export if it fails
+      return;
     }
     setBusy(true);
-    try { write(await collect()); }
+    try { write(...await collect()); }
     catch (error) { setExportError(error instanceof Error ? error.message : 'The export could not be completed. Please try again.'); }
     finally { setBusy(false); }
   };
@@ -164,7 +171,10 @@ export function ExcelExportButton<T>({
               disabled={busy || (selectableColumns && picked.length === 0)}
               onClick={async () => {
                 setBusy(true); setExportError('');
-                try { write(applyRange(await collect())); setOpen(false); }
+                try {
+                  const [data, XLSX] = await collect();
+                  write(applyRange(data), XLSX); setOpen(false);
+                }
                 catch (error) { setExportError(error instanceof Error ? error.message : 'The export could not be completed. Please try again.'); }
                 finally { setBusy(false); }
               }}>

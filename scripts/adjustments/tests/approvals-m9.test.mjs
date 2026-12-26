@@ -140,7 +140,7 @@ function createBackend(fx) {
       await Promise.resolve();
       if (this.kind === 'rpc') {
         const fn = b.handlers[this.name] ?? rpcs[this.name];
-        if (!fn) return { data: null, error: { message: `unknown rpc ${this.name}` } };
+        if (!fn) return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${this.name}` } };
         const out = fn(this.args);
         if (out && out.__error) return { data: null, error: { message: out.__error, code: '42501' } };
         return { data: structuredClone(out), error: null };

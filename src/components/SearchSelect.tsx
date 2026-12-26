@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, ChevronDown, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { askOr } from '../lib/partReads';
 import { searchCatalogueOptions } from '../lib/cataloguePriceSearch';
 import { phoneSearchFilters } from '../lib/customers/phoneSearch.mjs';
 
@@ -22,6 +23,7 @@ export type SearchOption = {
  */
 /** Rows rendered at once. Matches beyond it are reported, never dropped quietly. */
 const LIST_LIMIT = 200;
+const NONE: string[] = [];
 
 export const SearchSelect: React.FC<{
   options: SearchOption[];
@@ -32,9 +34,13 @@ export const SearchSelect: React.FC<{
   exclude?: string[];
   disabled?: boolean;
   emptyLabel?: string;
+  /** Called when the list opens, for options read only then. */
+  onOpen?: () => void;
+  /** More options are on their way. */
+  loading?: boolean;
   style?: React.CSSProperties;
-}> = ({ options, value, onChange, placeholder = 'Search…', exclude = [],
-       disabled = false, emptyLabel = 'No matches', style }) => {
+}> = ({ options, value, onChange, placeholder = 'Search…', exclude = NONE,
+       disabled = false, emptyLabel = 'No matches', onOpen, loading = false, style }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const boxRef = useRef<HTMLDivElement>(null);
@@ -62,7 +68,7 @@ export const SearchSelect: React.FC<{
   return (
     <div ref={boxRef} style={{ position: 'relative', ...style }}>
       <button type="button" disabled={disabled}
-        onClick={() => { setOpen(o => !o); setQuery(''); }}
+        onClick={() => { if (!open) onOpen?.(); setOpen(o => !o); setQuery(''); }}
         style={{
           width: '100%', textAlign: 'left', background: 'var(--surface)',
           border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)',
@@ -94,8 +100,8 @@ export const SearchSelect: React.FC<{
               <X size={12} /> Clear selection
             </div>
           )}
-          {visible.length === 0 && (
-            <div style={{ padding: '10px', fontSize: 12.5, color: 'var(--text-muted)' }}>{emptyLabel}</div>
+          {(loading || visible.length === 0) && (
+            <div style={{ padding: '10px', fontSize: 12.5, color: 'var(--text-muted)' }}>{loading ? 'Loading…' : emptyLabel}</div>
           )}
           {visible.map(o => (
             <div key={o.value}
@@ -123,6 +129,22 @@ export const SearchSelect: React.FC<{
       )}
     </div>
   );
+};
+
+/** What customer_picker answers (571), read from the table itself where the database does not have it. */
+const customersLike = (query: string) => {
+  const raw = query.trim().replace(/[,()]/g, ' ');
+  let q = supabase.from('customers').select('id, full_name, phone, email, notes')
+    .is('deleted_at', null).order('full_name').limit(50);
+  if (raw) {
+    const like = `%${raw}%`;
+    const idFilter = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? `,id.eq.${raw}` : '';
+    // 418: a phone typed with spaces or "+65" also matches on its digits,
+    // as the Customers list does (phones are stored as +<digits>).
+    const phone = phoneSearchFilters(query).map(f => `,${f}`).join('');
+    q = q.or(`full_name.ilike.${like},phone.ilike.${like},email.ilike.${like},notes.ilike.${like}${idFilter}${phone}`);
+  }
+  return q;
 };
 
 /**
@@ -169,18 +191,7 @@ export const CustomerSearchSelect: React.FC<{
     const handle = setTimeout(async () => {
       const seq = ++searchSeq.current;
       setBusy(true);
-      const raw = query.trim().replace(/[,()]/g, ' ');
-      let q = supabase.from('customers').select('id, full_name, phone, email, notes')
-        .is('deleted_at', null).order('full_name').limit(50);
-      if (raw) {
-        const like = `%${raw}%`;
-        const idFilter = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? `,id.eq.${raw}` : '';
-        // 418: a phone typed with spaces or "+65" also matches on its digits,
-        // as the Customers list does (phones are stored as +<digits>).
-        const phone = phoneSearchFilters(query).map(f => `,${f}`).join('');
-        q = q.or(`full_name.ilike.${like},phone.ilike.${like},email.ilike.${like},notes.ilike.${like}${idFilter}${phone}`);
-      }
-      const { data } = await q;
+      const { data } = await askOr('customer_picker', { p_query: query, p_limit: 50 }, () => customersLike(query));
       if (seq !== searchSeq.current) return;
       setRows(((data as any[]) ?? []).filter(c => c.id !== excludeId));
       setBusy(false);

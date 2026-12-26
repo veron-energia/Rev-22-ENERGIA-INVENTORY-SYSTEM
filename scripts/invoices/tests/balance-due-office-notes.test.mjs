@@ -152,7 +152,7 @@ test('only the OFFICE COPY half gets the block, between the note and the signatu
   // The block's own reasons are read only inside the office helper, never in the print or the PDF builders.
   assert.doesNotMatch(print, /foc_reason|override_reason|line_discount_reason|correction_reason|manual_discount_reason/);
   // Refunds are read with their reason.
-  assert.match(page, /from\('invoice_refunds'\)\.select\('id,payment_id,amount,credit_returned,created_at,reason'\)/);
+  assert.match(readFileSync('src/lib/invoices/openInvoice.ts', 'utf8'), /from\('invoice_refunds'\)\.select\('id,payment_id,amount,credit_returned,created_at,reason'\)/);
 });
 
 test('printPages.mjs counts the office block with the signatures\' row and measures the taller half', () => {

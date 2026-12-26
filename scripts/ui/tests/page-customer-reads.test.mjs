@@ -41,7 +41,11 @@ for (const [name, source] of [['SpecialPage', special], ['TherapyPage', therapy]
 }
 
 test('SpecialPage resolves names by id', () => {
-  assert.match(special, /fetchCustomersByIds\(/, 'SpecialPage must look its customers up by id');
+  // Since 571 the page's reads stand in lib/special/pageReads.ts.
+  const reads = read('../lib/special/pageReads.ts');
+  assert.match(reads, /fetchCustomersByIds\(/, 'the Special page must look its customers up by id');
+  assert.deepEqual(wholeTableReads(reads), []);
+  assert.doesNotMatch(special, /from\('customers'\)/, 'and nowhere else');
 });
 
 test('SpecialPage names its rows before showing them, not a moment after', () => {

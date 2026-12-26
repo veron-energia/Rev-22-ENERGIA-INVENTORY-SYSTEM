@@ -70,11 +70,11 @@ const q = { search: '', status: 'all', dateMode: 'all', dateFrom: '', dateTo: ''
   sortDir: 'desc', pageSize: 25, page: 1 };
 const withClosed = await bundle(`export * from './src/lib/invoices/listPage';`,
   stubbed({ matching: 4, total_amount: '1100.00', outstanding: '280.00', paid: '160.00', closed_total: '700.00', closed_count: 2 }));
-const r1 = await withClosed.fetchInvoicePage(q);
+const r1 = withClosed.invoiceWindow(await withClosed.readInvoicePage(q).page, 25);
 assert.deepEqual(r1.summary, { matching: 4, total_amount: 1100, outstanding: 280, paid: 160, closed_total: 700, closed_count: 2 });
 const without = await bundle(`export * from './src/lib/invoices/listPage';`,
   stubbed({ matching: 4, total_amount: 1100, outstanding: 280, paid: 160 }));
-const r2 = await without.fetchInvoicePage(q);
+const r2 = without.invoiceWindow(await without.readInvoicePage(q).page, 25);
 assert.deepEqual(r2.summary, { matching: 4, total_amount: 1100, outstanding: 280, paid: 160 },
   'a database without 409 sends no closed total, and the page shows none');
 

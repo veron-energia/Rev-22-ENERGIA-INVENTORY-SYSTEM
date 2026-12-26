@@ -1,10 +1,12 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { sendViaWhatsAppLink, sendViaEmailAttachment, whatsappNumber, emailAddress, openSendWindow,
+import { sendViaWhatsAppLink, sendViaEmailAttachment, whatsappNumber, emailAddress, openSendWindow, copyFiles,
   type EmailResult } from '../lib/sendDoc';
-import { PdfDoc } from '../lib/invoicePdf';
+import type { PdfDoc } from '../lib/invoicePdf';
+import { fetchWhenIdle } from '../lib/onDemand';
 import { printA5Document, esc as pesc, money as pmoney, PrintLine, PrintTotal } from '../lib/printDoc';
-import { supabase, fetchCustomersByIds } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
+import type { PartAnswer } from '../lib/partReads';
 import { useAuth } from '../context/AuthContext';
 import {
   SpecialProduct, SpecialProductStock, SpecialSale, Rental, Warehouse, Customer, PaymentMethod,
@@ -19,7 +21,8 @@ import {
 } from '../lib/special/rentalReturn';
 import { type TermsForm, type SoldLine, initialTerms, withTermsChange, termsProblem, termsChanged, termsRpcArgs,
   termsFee, SOLD_LINE_COLUMNS } from '../lib/special/rentalTerms';
-import { docStore, docInvoiceIds, invoiceLine, waitingButton, toReceive } from '../lib/special/specialDocs';
+import { docStore, invoiceLine, waitingButton, toReceive } from '../lib/special/specialDocs';
+import { readSpecial, readConsignment, rowsOf } from '../lib/special/pageReads';
 import { type ProductSupplierRow, type SupplierRow, suppliersOf, supplierChoice, supplierIdOfChoice, supplierOptionLabel, invoiceTakenBack } from '../lib/special/consignment';
 import { Modal, NoAccess } from '../components/ui';
 import DocumentLinksPanel from '../components/DocumentLinksPanel';
@@ -63,6 +66,8 @@ const SpecialPage: React.FC<{ view?: SpecialView }> = ({ view = 'special' }) => 
   const [tab, setTab] = useState<'catalog' | 'sales' | 'rentals'>('catalog');
   const onConsignment = view === 'consignment';
   const catalogueTab = tab === 'catalog' || onConsignment;
+  // The sales and the rentals can be sent as a PDF: what draws it comes with their tab.
+  useEffect(() => (catalogueTab ? undefined : fetchWhenIdle(copyFiles)), [catalogueTab]);
   // The tick can take a product off this page: say where it went.
   const [movedNote, setMovedNote] = useState<string | null>(null);
   const openTab = (next: typeof tab) => { setTab(next); setMovedNote(null); };
@@ -107,119 +112,77 @@ const SpecialPage: React.FC<{ view?: SpecialView }> = ({ view = 'special' }) => 
   // (426, SALES-EXTRAS-8).
   const [awaiting, setAwaiting] = useState<any[]>([]);
   const [awaitingFailed, setAwaitingFailed] = useState(false);
-  // Availability per waiting document: what each warehouse holds, and how much
-  // of it is already claimed by pending transfer requests.
+  // Availability per special product that waits: what each place holds, and how
+  // much of it is already claimed by pending transfer requests.
   const [avail, setAvail] = useState<Record<string, any[]>>({});
   const [availFailed, setAvailFailed] = useState(false);
   // 547 (the Owner, 27 Nov 2026): the waiting items the customer already has (recorded on the
   // invoice as Collected, or Delivered by its supplier), so they are released first.
   const [hasIt, setHasIt] = useState<Record<string, 'collected' | 'delivered'>>({});
-  /** The waiting list, or null when it could not be read. */
-  const loadAwaiting = useCallback(async (): Promise<any[] | null> => {
-    const { data, error } = await supabase.rpc('special_docs_awaiting_fulfilment');
-    if (error) {
-      // An old list could release or change what is no longer waiting.
-      setAwaiting([]); setAvail({}); setAwaitingFailed(true); setAvailFailed(false); setHasIt({});
-      return null;
-    }
-    const list = (data as any[]) ?? [];
-    setAwaitingFailed(false);
-    setAwaiting(list);
-    // 547: no mark when it cannot be read (or before 547): the list works as before.
-    if (list.length > 0) {
-      const { data: marks, error: markError } = await supabase.rpc('special_waiting_collected',
-        { p_doc_ids: list.map(r => r.doc_id) });
-      setHasIt(markError ? {} : Object.fromEntries(((marks as any[]) ?? [])
-        .map(m => [String(m.doc_id), m.how === 'delivered' ? 'delivered' : 'collected'])));
-    } else setHasIt({});
-    const map: Record<string, any[]> = {};
-    let missed = false;
-    await Promise.all(list.map(async r => {
-      const { data: a, error: e } = await supabase.rpc('special_product_availability',
-        { p_special_product_id: r.special_product_id });
-      if (e) missed = true;
-      map[r.doc_id] = (a as any[]) ?? [];
-    }));
-    setAvail(map); setAvailFailed(missed);
-    return list;
-  }, []);
+  // The warehouse products the Add form offers.
+  const [availableProducts, setAvailableProducts] = useState<any[]>([]);
 
-  /** Everything on the page, the waiting list included. Gives the waiting list back. */
+  const loads = useRef(0);
+  /** Everything on the page, the waiting list included. Gives the waiting list
+   *  back, or null when it could not be read. */
   const load = useCallback(async (): Promise<any[] | null> => {
+    const asked = ++loads.current;
+    const newest = () => asked === loads.current;   // an older load never takes the place of a newer one
+    // What the Add form offers stays when it cannot be read again.
+    const offer = (answer?: PartAnswer) => { if (answer && !answer.error) setAvailableProducts(rowsOf(answer)); };
     setLoading(true);
-    const waiting = loadAwaiting();
-    const [sp, st, si, sa, re, wh, pm, sto, prof, spa, every, sup, psu, cos] = await Promise.all([
-      supabase.from('special_products').select('*').is('deleted_at', null).order('name'),
-      supabase.from('warehouse_inventory').select('warehouse_id,product_id,current_qty'),
-      supabase.from('store_inventory').select('store_id,product_id,current_qty'),
-      supabase.from('special_sales').select('*').order('created_at', { ascending: false }),
-      supabase.from('rentals').select('*').order('created_at', { ascending: false }),
-      supabase.from('warehouses').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      // The customers table is deliberately absent. It was read whole here and
-      // capped at a thousand rows, so a sale or rental belonging to anyone
-      // further down the alphabet showed no name at all; and it never asked for
-      // email, which is why every Send-by-email button on this page was
-      // permanently disabled. Both are answered by the by-id lookup below.
-      supabase.from('payment_methods').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      supabase.from('stores').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      supabase.from('profiles').select('id,full_name').is('deleted_at', null),
-      supabase.from('special_products').select('id,name,product_id'),
-      supabase.from('stores').select('*').order('name'),
-      supabase.from('suppliers').select('id,name,phone,is_active,deleted_at').order('name'),
-      supabase.from('product_suppliers').select('product_id,supplier_id'),
-      supabase.from('products').select('id,default_cost_price'),
-    ]);
-    const spRows = (sp.data as SpecialProduct[]) ?? [];
-    setRows(spRows);
-    // A special product IS a warehouse product (migration 108), so its stock is
-    // the warehouse stock of the product it points at. Mapped here to the shape
-    // the rest of this page already expects.
-    const byProduct = new Map<string, string>(
-      spRows.map((r: any) => [r.product_id, r.id]).filter(([pid]) => !!pid) as [string, string][]);
-    setStock(((st.data as any[]) ?? [])
-      .filter(w => byProduct.has(w.product_id))
-      .map(w => ({
-        id: `${w.warehouse_id}:${w.product_id}`,
-        special_product_id: byProduct.get(w.product_id)!,
-        warehouse_id: w.warehouse_id,
-        current_qty: w.current_qty,
-      })) as SpecialProductStock[]);
-    setStoreStock(((si.data as any[]) ?? [])
-      .filter(w => byProduct.has(w.product_id))
-      .map(w => ({
-        id: `${w.store_id}:${w.product_id}`,
-        special_product_id: byProduct.get(w.product_id)!,
-        warehouse_id: w.store_id,          // the location id; a store here
-        current_qty: w.current_qty,
-      })) as SpecialProductStock[]);
-    setSales((sa.data as SpecialSale[]) ?? []);
-    setSuppliers((sup.data as SupplierRow[]) ?? []);
-    setProductSuppliers((psu.data as ProductSupplierRow[]) ?? []);
-    setProductCosts(Object.fromEntries(((cos.data as any[]) ?? []).map(p => [p.id, Number(p.default_cost_price ?? 0)])));
-    setRentals((re.data as Rental[]) ?? []);
-    setWarehouses((wh.data as Warehouse[]) ?? []);
-    // Exactly the customers these sales and rentals name, with the columns the
-    // row actions need. Correct at any table size, and it reaches customers who
-    // have since been deleted, whose historical sale still names them.
-    setCustomers(await fetchCustomersByIds([
-      ...((sa.data as any[]) ?? []).map(x => x.customer_id),
-      ...((re.data as any[]) ?? []).map(x => x.customer_id),
-    ]) as Customer[]);
-    setMethods((pm.data as PaymentMethod[]) ?? []);
-    setBrandStores((sto.data as any[]) ?? []);
-    setAllStores((every.data as any[]) ?? (sto.data as any[]) ?? []);
-    setStaffProfiles((prof.data as any[]) ?? []);
-    setSpAll((spa.data as any[]) ?? []);
-    const invIds = docInvoiceIds([...((sa.data as any[]) ?? []), ...((re.data as any[]) ?? [])]);
-    if (invIds.length > 0) {
-      const { data: li } = await supabase.from('invoices').select('id,invoice_no,status').in('id', invIds);
-      setDocInvoices(Object.fromEntries(((li as any[]) ?? []).map(x => [x.id, { invoice_no: x.invoice_no, status: x.status }])));
-    } else setDocInvoices({});
-    const left = await waiting;
-    setLoading(false);
-    return left;
-  }, [loadAwaiting]);
-  useEffect(() => { void load(); }, [load]);
+    const reads = onConsignment ? readConsignment() : readSpecial();
+    const tables = await reads.tables, lists = await reads.lists, staff = await reads.staff;
+    const waiting = rowsOf(tables.waiting);
+    if (newest()) {
+      const spRows = rowsOf(tables.products) as SpecialProduct[];
+      setRows(spRows);
+      // A special product IS a warehouse product (migration 108), so its stock is
+      // the warehouse stock of the product it points at. Mapped here to the shape
+      // the rest of this page already expects.
+      const byProduct = new Map<string, string>(
+        spRows.map((r: any) => [r.product_id, r.id]).filter(([pid]) => !!pid) as [string, string][]);
+      const stockAt = (shelves: any[], at: 'warehouse_id' | 'store_id') => shelves
+        .filter(w => byProduct.has(w.product_id))
+        .map(w => ({
+          id: `${w[at]}:${w.product_id}`,
+          special_product_id: byProduct.get(w.product_id)!,
+          warehouse_id: w[at],          // the location id: a store's in the store stock
+          current_qty: w.current_qty,
+        })) as SpecialProductStock[];
+      setStock(stockAt(rowsOf(lists.warehouse_inventory), 'warehouse_id'));
+      setStoreStock(stockAt(rowsOf(lists.store_inventory), 'store_id'));
+      setSales(rowsOf(tables.sales) as SpecialSale[]);
+      setRentals(rowsOf(tables.rentals) as Rental[]);
+      setCustomers(rowsOf(tables.customers) as Customer[]);
+      setDocInvoices(Object.fromEntries(rowsOf(tables.invoices).map(x => [x.id, { invoice_no: x.invoice_no, status: x.status }])));
+      setSpAll(rowsOf(tables.products_all));
+      setSuppliers(rowsOf(lists.suppliers) as SupplierRow[]);
+      setProductSuppliers(rowsOf(lists.product_suppliers) as ProductSupplierRow[]);
+      setProductCosts(Object.fromEntries(rowsOf(lists.product_costs).map(p => [p.id, Number(p.default_cost_price ?? 0)])));
+      setWarehouses(rowsOf(lists.warehouses) as Warehouse[]);
+      setMethods(rowsOf(lists.payment_methods) as PaymentMethod[]);
+      setBrandStores(rowsOf(lists.stores));
+      setAllStores(lists.stores_all?.data ?? rowsOf(lists.stores));
+      setStaffProfiles(rowsOf(staff));
+      // An old waiting list could release or change what is no longer waiting.
+      setAwaiting(waiting); setAwaitingFailed(!!tables.waiting?.error);
+      // 547: no mark when it cannot be read (or before 547): the list works as before.
+      setHasIt(Object.fromEntries(rowsOf(tables.waiting_marks)
+        .map(m => [String(m.doc_id), m.how === 'delivered' ? 'delivered' : 'collected'])));
+      offer(tables.products_available);
+      setLoading(false);
+    }
+    const places = await reads.places;
+    if (places && newest()) {
+      const held: Record<string, PartAnswer> = places.waiting_availability.data ?? {};
+      setAvail(Object.fromEntries(Object.entries(held).map(([id, place]) => [id, rowsOf(place)])));
+      setAvailFailed(waiting.some(w => !held[w.special_product_id] || held[w.special_product_id].error));
+      offer(places.products_available);
+    }
+    return tables.waiting?.error ? null : waiting;
+  }, [onConsignment]);
+  useEffect(() => { if (hasAccess) void load(); }, [hasAccess, load]);
 
   const spName = (id: string) => rows.find(r => r.id === id)?.name ?? spAll.find(r => r.id === id)?.name ?? '—';
   const whName = (id: string) => warehouses.find(w => w.id === id)?.name ?? '—';
@@ -564,10 +527,6 @@ const SpecialPage: React.FC<{ view?: SpecialView }> = ({ view = 'special' }) => 
   const [form, setForm] = useState(blank());
   const formChanged = useChangedSinceOpened(modalOpen, form);
   const [saving, setSaving] = useState(false);
-  const [availableProducts, setAvailableProducts] = useState<any[]>([]);
-  const loadAvailableProducts = () => supabase.rpc('products_available_as_special')
-    .then(({ data }) => setAvailableProducts((data as any[]) ?? []));
-  useEffect(() => { void loadAvailableProducts(); }, []);
   const [err, setErr] = useState<string | null>(null);
 
   const openAdd = () => { setForm({ ...blank(), is_consignment: onConsignment }); setEditId(null); setErr(null); setModalOpen(true); };
@@ -602,7 +561,9 @@ const SpecialPage: React.FC<{ view?: SpecialView }> = ({ view = 'special' }) => 
     setSaving(false);
     setMovedNote(form.is_consignment === onConsignment ? null
       : `Saved. It is now on the ${form.is_consignment ? 'Consignment' : 'Special & Rentals'} page.`);
-    setModalOpen(false); loadAvailableProducts(); load();
+    // Added: offered no more, also when the list cannot be read again.
+    setAvailableProducts(list => list.filter(p => p.product_id !== form.product_id));
+    setModalOpen(false); load();
   };
   const handleDelete = async (p: SpecialProduct) => {
     if (!confirm(`Delete special product "${p.name}"?`)) return;
@@ -1055,7 +1016,7 @@ const SpecialPage: React.FC<{ view?: SpecialView }> = ({ view = 'special' }) => 
                   <div />
                 </div>
 {awaiting.map(row => {
-            const opts = avail[row.doc_id] ?? [];
+            const opts = avail[row.special_product_id] ?? [];
             const chosen = opts.find((o: any) => `${o.location_type}:${o.warehouse_id}` === fulfilWh[row.doc_id]);
             const canCover = opts.filter((o: any) => o.available >= row.quantity);
             const isRental = row.doc_kind === 'rental';

@@ -196,7 +196,7 @@ function createBackend(fx, me) {
       if (this.kind === 'rpc') {
         if (this.name === 'stock_transfer_details' && b.detailsDelay) await new Promise(r => setTimeout(r, b.detailsDelay));
         const fn = rpcs[this.name];
-        if (!fn) return { data: null, error: { message: `unknown rpc ${this.name}` } };
+        if (!fn) return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${this.name}` } };
         return { data: structuredClone(fn(this.args)), error: null };
       }
       if (b.failTables.has(this.name)) return { data: null, error: { message: `TFX ${this.name} could not be read` } };

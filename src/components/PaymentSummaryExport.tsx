@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import * as XLSX from 'xlsx';
 import { CalendarRange } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { Modal } from './ui';
 import { singaporeToday } from '../lib/invoices/business';
 import { buildPaymentSummary, paymentSummaryDefaultRange } from '../lib/paymentSummary.mjs';
+import { spreadsheets, type Spreadsheets } from '../lib/spreadsheets';
 
 /**
  * Daily takings by payment method, as a cross-tab: one row per day, one column
@@ -50,12 +50,13 @@ export const PaymentSummaryExport: React.FC<{
       return out;
     };
 
-    let methods: any[] = [], rows: any[] = [];
+    let methods: any[] = [], rows: any[] = [], XLSX: Spreadsheets;
     try {
       const args = { p_from: from, p_to: to, p_store_id: storeId || null };
-      [methods, rows] = await Promise.all([
+      [methods, rows, XLSX] = await Promise.all([
         fetchAllRpc('payment_methods_in_range', args),
         fetchAllRpc('daily_payments_by_method', args),
+        spreadsheets.load(),
       ]);
     } catch (e: any) { setBusy(false); setErr(e.message); return; }
     setBusy(false);
@@ -88,6 +89,7 @@ export const PaymentSummaryExport: React.FC<{
     setStoreId(defaultStoreId);
     setErr(null);
     setOpen(true);
+    spreadsheets.load().catch(() => undefined);   // on its way meanwhile; said at Export if it fails
   };
 
   return (

@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { isOwnerOrManager } from '../types';
 import { displayDateTime } from '../lib/calendarDates';
+import type { PartAnswer } from '../lib/partReads';
 
 /**
  * "Links sent" (security audit L7, 18 Nov 2026): the customer links made for
@@ -36,7 +37,10 @@ const DocumentLinksPanel: React.FC<{
   docId: string;
   /** Change it after a send, so a link sent while the detail is open shows up. */
   reloadKey?: number | string;
-}> = ({ docKind, docId, reloadKey }) => {
+  /** 571: the list as it came with the document, for its first showing (a new
+   *  one counts when that could not be read). */
+  first?: Promise<PartAnswer>;
+}> = ({ docKind, docId, reloadKey, first }) => {
   const { profile } = useAuth();
   const allowed = isOwnerOrManager(profile?.role);
   const [rows, setRows] = useState<LinkRow[] | null>(null);
@@ -46,10 +50,13 @@ const DocumentLinksPanel: React.FC<{
   // A copy deleted whose withdrawal could not be recorded: it can be recorded again.
   const [unrecorded, setUnrecorded] = useState<string | null>(null);
   const seq = useRef(0);
+  const given = useRef(first);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
-    const { data, error } = await supabase.rpc('document_links', { p_doc_kind: docKind, p_doc_id: docId });
+    const read = given.current ?? supabase.rpc('document_links', { p_doc_kind: docKind, p_doc_id: docId });
+    given.current = undefined;   // every later showing reads it again
+    const { data, error } = await read;
     if (mine !== seq.current) return;
     if (error) { setRows(null); setLoadErr(error.message || 'The list could not be read.'); return; }
     setLoadErr(null);
@@ -62,6 +69,10 @@ const DocumentLinksPanel: React.FC<{
     void load();
     return () => { seq.current++; };
   }, [allowed, load, reloadKey]);
+  useEffect(() => {
+    if (first && loadErr) { given.current = first; void load(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first]);
 
   if (!allowed) return null;
 

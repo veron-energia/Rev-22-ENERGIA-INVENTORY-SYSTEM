@@ -112,20 +112,20 @@ const PromotionsPage: React.FC = () => {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [p, pr, vc, st, pi] = await Promise.all([
+    const [p, pr, vc, st, pi, tp, cp] = await Promise.all([
       supabase.from('promotions').select('*').is('deleted_at', null).order('created_at', { ascending: false }),
       supabase.from('products').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
       supabase.from('vouchers').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
       supabase.from('stores').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
       supabase.from('promotion_items').select('promotion_id').eq('item_type', 'promotion'),
+      supabase.from('unlimited_therapy_packages').select('id,name,sku').is('deleted_at', null).eq('is_active', true).order('name'),
+      supabase.from('credit_packages').select('id,name,sku').is('deleted_at', null).eq('is_active', true).order('name'),
     ]);
     setRows((p.data as Promotion[]) ?? []);
     setProducts((pr.data as Product[]) ?? []);
     setVouchers((vc.data as Voucher[]) ?? []);
-    const { data: tp } = await supabase.from('unlimited_therapy_packages').select('id,name,sku').is('deleted_at', null).eq('is_active', true).order('name');
-    setTherapyPkgs((tp as any[]) ?? []);
-    const { data: cp } = await supabase.from('credit_packages').select('id,name,sku').is('deleted_at', null).eq('is_active', true).order('name');
-    setCreditPkgs((cp as any[]) ?? []);
+    setTherapyPkgs((tp.data as any[]) ?? []);
+    setCreditPkgs((cp.data as any[]) ?? []);
     setStores((st.data as Store[]) ?? []);
     setPromosWithChildren(new Set(((pi.data as any[]) ?? []).map(x => x.promotion_id)));
     setLoading(false);

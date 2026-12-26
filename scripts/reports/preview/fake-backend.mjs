@@ -119,7 +119,7 @@ export function createBackend(fx) {
       if (b.rejections.has(this.name)) throw new TypeError(b.rejections.get(this.name));
       if (b.failures.has(this.name)) return { data: null, error: { message: b.failures.get(this.name), code: 'P0001' } };
       const src = this.kind === 'table' ? tables[this.name] : rpcs[this.name];
-      if (!src) return { data: null, error: { message: `unknown ${this.kind} ${this.name}` } };
+      if (!src) return { data: null, error: { code: this.kind === 'table' ? 'PGRST205' : 'PGRST202', message: `unknown ${this.kind} ${this.name}` } };
       let out = src(this.args);
       if (!Array.isArray(out)) return { data: out, error: null }; // jsonb scalar
       let rows = out.map(r => ({ ...r }));

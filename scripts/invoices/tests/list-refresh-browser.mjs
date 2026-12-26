@@ -101,6 +101,8 @@ const mock = `export const supabase = (() => {
     const t = db();
     const find = id => t.invoices.find(i => i.id === id);
     switch (name) {
+      // As the database answers without 571: the customer box then reads the customers itself.
+      case 'customer_picker': return { data: null, error: { code: 'PGRST202', message: 'no such function' } };
       case 'invoice_list_page': {
         if (window.__listDelays && window.__listDelays.length) { const d = window.__listDelays.shift(); await sleep(d); }
         if (window.__failList) return err('Server unavailable (test)');

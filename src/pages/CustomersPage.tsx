@@ -6,10 +6,11 @@ import { Customer, CustomerGender, isOwnerOrManager } from '../types';
 import { canAdjustCreditByHand } from '../lib/permissions/approvals';
 import { Modal } from '../components/ui';
 import { useChangedSinceOpened } from '../hooks/useChangedSinceOpened';
-import DeletedCustomersModal from '../components/DeletedCustomersModal';
 import DeleteCustomerModal from '../components/customers/DeleteCustomerModal';
-import { phoneErrorMessage } from '../lib/customer-phones/normalize.mjs';
-import PhoneInput, { isPhoneValid } from '../components/PhoneInput';
+import { isValidE164 as isPhoneValid, phoneErrorMessage } from '../lib/customer-phones/normalize.mjs';
+import PhoneInput, { phoneField } from '../components/PhoneInputOnDemand';
+import { windowOnDemand } from '../components/partOnDemand';
+import { fetchWhenIdle, onDemand } from '../lib/onDemand';
 import { Plus, Pencil, Trash2, Search, Users, RefreshCw, Eye, Phone, ChevronDown, ChevronRight } from 'lucide-react';
 import { CustomerSearchSelect } from '../components/SearchSelect';
 import { CoverageLine } from '../components/therapy/coverage';
@@ -20,6 +21,8 @@ import { canEditCustomers, canSeeCustomerProfile } from '../lib/customers/custom
 import { emailChanged, mayAddReferrer, mayChangeEmail, EMAIL_LOCKED_HINT, REFERRER_LOCKED_HINT } from '../lib/customers/emailReferrerRules.mjs';
 import CustomerLoans from '../components/stock-loans/CustomerLoans';
 import { walletSourceTiles, purchasesBySource } from '../lib/invoices/walletSources.mjs';
+
+const DeletedCustomersModal = windowOnDemand(onDemand(() => import('../components/DeletedCustomersModal')), 'Restore deleted customer');
 
 // join_person_name() in the database: the two parts, trimmed, single-spaced,
 // with either side allowed to be empty. Mirrored here so the name the form
@@ -242,6 +245,9 @@ const CustomersPage: React.FC = () => {
   }, [debouncedSearch, sourceFilter, page, visitArgs]);
 
   useEffect(() => { load(); }, [load]);
+  // The phone field: here before a form is open, so that neither a new release nor a
+  // lost connection can take it away from what is typed.
+  useEffect(() => (canEdit && !loading ? fetchWhenIdle(phoneField) : undefined), [canEdit, loading]);
   useEffect(() => {
     const t = setTimeout(() => { setDebouncedSearch(search); setPage(0); }, 300);
     return () => clearTimeout(t);

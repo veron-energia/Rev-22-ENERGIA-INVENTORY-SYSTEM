@@ -6,12 +6,15 @@ import { TikTokXeroExportButton } from '../components/tiktok/TikTokXeroExport';
 import { describeBalanceCounts, describeWithdrawals, readWithdrawalRecords } from '../lib/tiktok/withdrawals.mjs';
 import { settledDateSgt, reportingMonthFor, periodLabel, settlementPeriod, toIsoDate } from '../lib/tiktok/settlementPeriod.mjs';
 import { classifyTransaction, CATEGORY } from '../lib/tiktok/classification.mjs';
-import { readGridsFromFile } from '../lib/tiktok/readSpreadsheet.mjs';
+import { onDemand } from '../lib/onDemand';
 import { useAuth } from '../context/AuthContext';
 import { Store, Product, isOwnerOrManager } from '../types';
 import { Modal } from '../components/ui';
 import { RefreshCw, Upload, FileSpreadsheet, Trash2, CheckCircle2, Eye, Wrench } from 'lucide-react';
 import { SearchSelect } from '../components/SearchSelect';
+
+/** What reads a file's sheets, and the spreadsheet library with it: fetched when a file is chosen (571). */
+const fileReader = onDemand(() => import('../lib/tiktok/readSpreadsheet.mjs'));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Phase 15 — TikTok Sales Import.
@@ -638,7 +641,7 @@ const TikTokImportPage: React.FC = () => {
   // ── File parsing (both areas share it) ────────────────────────────────────
   // The size limit, row limit and the worksheet range repair live in
   // src/lib/tiktok/readSpreadsheet.mjs (security audit M15), so node tests can run them.
-  const readGrids = (file: File): Promise<{ name: string; grid: string[][] }[]> => readGridsFromFile(file);
+  const readGrids = async (file: File): Promise<{ name: string; grid: string[][] }[]> => (await fileReader.load()).readGridsFromFile(file);
 
   const handleUpload = async (file: File, kind: 'order' | 'settlement') => {
     setErr(null); setImportNote(null);

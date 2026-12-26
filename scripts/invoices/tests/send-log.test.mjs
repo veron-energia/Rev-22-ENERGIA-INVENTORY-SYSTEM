@@ -38,7 +38,7 @@ const built = await build({
   define: { 'import.meta.env': '{"VITE_INVOICE_EMAIL":"off"}' },
   plugins: [{ name: 'stubs', setup(b) {
     b.onResolve({ filter: /^\.\/(supabase|invoicePdf|invoiceImage)$/ }, a =>
-      a.importer.endsWith('sendDoc.ts') ? { path: a.path.slice(2), namespace: 'stub' } : undefined);
+      /(sendDoc|copyFiles)\.ts$/.test(a.importer) ? { path: a.path.slice(2), namespace: 'stub' } : undefined);
     // The real client, with fetch handed to the test.
     b.onLoad({ filter: /^supabase$/, namespace: 'stub' }, () => ({ loader: 'js', resolveDir: REPO, contents: `
       import { createClient } from '@supabase/supabase-js';
@@ -48,7 +48,8 @@ const built = await build({
       });` }));
     b.onLoad({ filter: /^invoicePdf$/, namespace: 'stub' }, () => ({ loader: 'js', contents: `
       export const documentPdfBlob = () => new Blob(['%PDF-fixture'], { type: 'application/pdf' });
-      export const downloadDocumentPdf = () => {};` }));
+      export const creditBalanceShown = () => 'line';
+      export const downloadDocumentPdf = (pdf, docNo) => { globalThis.window.saved = docNo; };` }));
     b.onLoad({ filter: /^invoiceImage$/, namespace: 'stub' }, () => ({ loader: 'js',
       contents: 'export const documentImageBlob = async () => new Blob([]);' }));
   } }],

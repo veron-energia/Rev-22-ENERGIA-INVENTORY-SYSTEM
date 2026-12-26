@@ -77,9 +77,10 @@ test('the window is 30 days, today included, across a month and a year', () => {
 });
 
 test('the Dashboard asks for the last 30 days and shows the snapshot', () => {
-  const page = read('src/pages/DashboardPage.tsx');
-  assert.match(page, /rpc\('report_foc_lines', \{ p_from: focWindowStart\(focToday\), p_to: focToday, p_store_id: null \}\)/,
+  const page = read('src/pages/DashboardPage.tsx'), reads = read('src/lib/dashboard/reads.ts');
+  assert.match(reads, /rpc\('report_foc_lines', \{ p_from: focWindowStart\(focToday\), p_to: focToday, p_store_id: null \}\)/,
     'the FOC card must read the 30 days its heading names');
+  assert.match(reads, /'dashboard_cards', \{ p_foc_from: focWindowStart\(focToday\), p_foc_to: focToday \}/, 'also when it is read with the other cards (571)');
   assert.match(page, /setFoc\(focSnapshot\(/);
   const card = page.slice(page.indexOf('FOC value (30 days)'), page.indexOf('FOC value (30 days)') + 900);
   assert.match(card, /foc\?\.total/, 'the headline is the total of the rows listed under it');

@@ -103,7 +103,7 @@ function createBackend({ events = [], review = recorded } = {}) {
       if (this.name === 'record_xero_sales_export') {
         return { data: { export_id: 'x-new', exported_at: b.recordedAt, document_count: this.args.p_documents.length, net_total: 0 }, error: null };
       }
-      return { data: null, error: { message: `unknown rpc ${this.name}` } };
+      return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${this.name}` } };
     }
     then(res, rej) { return this.exec().then(res, rej); }
   }

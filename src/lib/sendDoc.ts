@@ -146,8 +146,11 @@ export function sendViaEmail(
 // so that call is gone (B16, AFTER-M3).
 // ---------------------------------------------------------------------
 import { supabase } from './supabase';
-import { documentPdfBlob, downloadDocumentPdf, PdfDoc } from './invoicePdf';
-import { documentImageBlob } from './invoiceImage';
+import { onDemand } from './onDemand';
+import type { PdfDoc } from './invoicePdf';
+
+/** What draws the copies (571): the page fetches it when idle, once there is a copy to send or save. */
+export const copyFiles = onDemand(() => import('./copyFiles'));
 
 export type DocFormat = 'pdf' | 'image';
 
@@ -176,7 +179,7 @@ export function documentPdfPath(storeId: string | null | undefined, docKind: str
 export async function uploadDocumentPdf(
   storeId: string | null | undefined, docKind: string, docNo: string, pdf: PdfDoc,
 ): Promise<{ url: string; path: string }> {
-  const blob = documentPdfBlob(pdf);
+  const blob = (await copyFiles.load()).documentPdfBlob(pdf);
   const path = documentPdfPath(storeId, docKind, docNo);
   // Caching off (the user, 18 Nov 2026, security audit L7): once an Owner or Manager
   // withdraws the link (deletes this copy), no browser or network cache keeps serving it.
@@ -344,7 +347,8 @@ export async function sendViaEmailAttachment(a: SendArgs): Promise<EmailResult> 
 
   let pdfBlob: Blob;
   try {
-    pdfBlob = documentPdfBlob(a.pdf);
+    // Awaited only when it is not here yet: the tap may be used up by then (shareAgain).
+    pdfBlob = (copyFiles.ready ?? await copyFiles.load()).documentPdfBlob(a.pdf);
   } catch (e: any) {
     return { ok: false, reason: e?.message ?? 'Could not prepare the PDF.' };
   }
@@ -420,6 +424,7 @@ export async function sendViaEmailAttachment(a: SendArgs): Promise<EmailResult> 
 
 /** Save the customer copy locally. */
 export async function saveDocumentFile(pdf: PdfDoc, format: DocFormat, docNo: string): Promise<void> {
+  const { documentImageBlob, downloadDocumentPdf } = await copyFiles.load();
   if (format === 'image') {
     const blob = await documentImageBlob(pdf);
     const url = URL.createObjectURL(blob);

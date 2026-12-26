@@ -1,11 +1,11 @@
 import { useNavigate } from 'react-router-dom';
-import React, { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
-import { fetchAllFrom } from '../lib/supabasePaging';
+import React, { useEffect, useRef, useState } from 'react';
+import { allParts, type PartAnswer } from '../lib/partReads';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_LABELS, isManagerOrAbove } from '../types';
 import { singaporeToday } from '../lib/invoices/business';
-import { focSnapshot, focWindowStart, type FocSnapshot } from '../lib/dashboard/focSnapshot.mjs';
+import { focSnapshot, type FocSnapshot } from '../lib/dashboard/focSnapshot.mjs';
+import { readDashboard, readSales, type LowStockRow, type SalesReads } from '../lib/dashboard/reads';
 import { dashboardCommissionFigures } from '../lib/affiliatePayoutPresentation';
 import { Package, Warehouse, Store, CreditCard, AlertTriangle, ArrowLeftRight, Star, Ticket, KeyRound, CalendarClock, Clock, Ban, Sparkles, Users } from 'lucide-react';
 
@@ -52,6 +52,8 @@ const DashboardPage: React.FC = () => {
   const [lowStock, setLowStock] = useState<{ name: string; sku: string; loc: string; qty: number; threshold: number }[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [todaySales, setTodaySales] = useState(0);
+  // Whether today's sales were answered: until then the tile shows "—", not S$0.
+  const [todayIn, setTodayIn] = useState(false);
   // Sales period selector: day / week / month / year / all, plus a custom range.
   const [period, setPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'all' | 'custom'>('day');
   const [rangeFrom, setRangeFrom] = useState('');
@@ -68,6 +70,8 @@ const DashboardPage: React.FC = () => {
   // range the server refuses), and what else in it could not be read.
   const [salesError, setSalesError] = useState('');
   const [salesNote, setSalesNote] = useState('');
+  // The read of the whole of today, as the Sales card sent it when the page opened.
+  const daySales = useRef<SalesReads | null>(null);
 
   useEffect(() => {
     // A custom range is only queried once both ends are set, so the panel does
@@ -85,40 +89,27 @@ const DashboardPage: React.FC = () => {
     }
     let cancelled = false;
     setSalesBusy(true);
+    const reads = readSales({
+      p_period: period,
+      p_from: period === 'custom' ? rangeFrom : null,
+      p_to: period === 'custom' ? (rangeTo || rangeFrom) : null,
+      p_store_id: periodStore || null,
+    });
+    if (period === 'day' && !periodStore) daySales.current = reads;
     (async () => {
-      try {
-        const args = {
-          p_period: period,
-          p_from: period === 'custom' ? rangeFrom : null,
-          p_to: period === 'custom' ? (rangeTo || rangeFrom) : null,
-          p_store_id: periodStore || null,
-        };
-        const [s1, s2, c1, c2] = await Promise.all([
-          supabase.rpc('dashboard_sales', args),
-          supabase.rpc('dashboard_sales_by_store', {
-            p_period: args.p_period, p_from: args.p_from, p_to: args.p_to }),
-          supabase.rpc('dashboard_credit_spend', args),
-          supabase.rpc('dashboard_credit_by_store', {
-            p_period: args.p_period, p_from: args.p_from, p_to: args.p_to }),
-        ]);
-        if (cancelled) return;
-        // The sales figure itself failed (a custom range ending before it
-        // starts, say): say so in the card, never an empty card.
-        setSalesError(s1.error ? s1.error.message || 'The sales figures could not be loaded.' : '');
-        setSales(s1.error ? null : s1.data ?? null);
-        setByStore(s2.error ? [] : (s2.data as any[]) ?? []);
-        setCredit(c1.error ? null : c1.data ?? null);
-        setCreditByStore(c2.error ? [] : (c2.data as any[]) ?? []);
-        setSalesNote(s1.error ? '' : [s2.error && failure('Sales by store', s2.error),
-          c1.error && failure('Settled from credit', c1.error), c2.error && failure('Credit by store', c2.error)]
-          .filter(Boolean).join(' · '));
-      } catch (error: any) {
-        if (cancelled) return;
-        setSales(null); setCredit(null); setCreditByStore([]); setByStore([]); setSalesNote('');
-        setSalesError(error?.message || 'The sales figures could not be loaded.');
-      } finally {
-        if (!cancelled) setSalesBusy(false);
-      }
+      const { sales: s1, by_store: s2, credit: c1, credit_by_store: c2 } = await allParts(reads);
+      if (cancelled) return;
+      // The sales figure itself failed (a custom range ending before it
+      // starts, say): say so in the card, never an empty card.
+      setSalesError(s1.error ? s1.error.message || 'The sales figures could not be loaded.' : '');
+      setSales(s1.error ? null : s1.data ?? null);
+      setByStore(s2.error ? [] : (s2.data as any[]) ?? []);
+      setCredit(c1.error ? null : c1.data ?? null);
+      setCreditByStore(c2.error ? [] : (c2.data as any[]) ?? []);
+      setSalesNote(s1.error ? '' : [s2.error && failure('Sales by store', s2.error),
+        c1.error && failure('Settled from credit', c1.error), c2.error && failure('Credit by store', c2.error)]
+        .filter(Boolean).join(' · '));
+      setSalesBusy(false);
     })();
     return () => { cancelled = true; };
   }, [period, rangeFrom, rangeTo, periodStore]);
@@ -148,139 +139,88 @@ const DashboardPage: React.FC = () => {
     const part = async (label: string, run: () => Promise<void>) => {
       try { await run(); } catch (error: any) { problems.push(failure(label, error)); }
     };
-    const must = <T,>(r: { data: T; error: any }) => { if (r.error) throw r.error; return r.data; };
-    const manager = isManagerOrAbove(profile?.role);
-    (async () => {
+    const must = async (read: Promise<PartAnswer>) => { const { data, error } = await read; if (error) throw error; return data; };
+    const { tiles, summary: summaryRead, cards } = readDashboard(isManagerOrAbove(profile?.role));
+    // The Sales card opened with this very question: one read for both.
+    const day = daySales.current ?? readSales({ p_period: 'day', p_from: null, p_to: null, p_store_id: null });
+    void (async () => {
+      const p = await tiles.products_count, w = await tiles.warehouses_count, s = await tiles.stores_count;
+      if (cancelled) return;
+      // A count that could not be read shows "—" and is named in the
+      // notice, never 0 (427, REPORTS-5).
+      const reads = [['Active products', p], ['Warehouses', w], ['Stores', s]] as const;
+      setCounts({
+        products: p.error ? null : p.data ?? 0,
+        warehouses: w.error ? null : w.data ?? 0,
+        stores: s.error ? null : s.data ?? 0,
+      });
+      setCountsError(reads.filter(([, r]) => r.error).map(([label, r]) => failure(label, r.error)).join(' · '));
+      // The tiles stop showing "—" whatever happened (427).
+      setLoading(false);
+    })();
+    void (async () => {
       await Promise.all([
         // Pending transfer approvals + invoice actions + adjustments (RLS shows
         // only what the user can see).
         part('Pending approvals', async () => {
-          const [transferPending, otherPending] = await Promise.all([
-            supabase.from('transfer_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
-            supabase.from('approval_requests').select('id', { count: 'exact', head: true })
-              .in('request_type', ['invoice_refund', 'invoice_cancel', 'adjustment']).eq('status', 'pending'),
-          ]);
-          if (transferPending.error) throw transferPending.error;
-          if (otherPending.error) throw otherPending.error;
-          if (!cancelled) setPendingApprovals((transferPending.count ?? 0) + (otherPending.count ?? 0));
+          const pending = (await must(tiles.transfers_pending) ?? 0) + (await must(tiles.approvals_pending) ?? 0);
+          if (!cancelled) setPendingApprovals(pending);
         }),
-        // Phase 8: the summary cards, for the roles that see them (406 answers
-        // Owners, Admins and Managers only).
         part('Summary cards', async () => {
-          const sum = manager ? must(await supabase.rpc('dashboard_summary')) : null;
+          const sum = summaryRead ? await must(summaryRead.summary) : null;
           if (!cancelled) setSummary(sum ?? null);
         }),
         // Phase 11: transfer receipt / overdue / discrepancy alerts.
         part('Transfers', async () => {
-          const ta = must(await supabase.rpc('transfer_receipt_alerts'));
+          const ta = await must(tiles.transfer_alerts);
           if (!cancelled) setTransferAlerts((ta as any) ?? null);
         }),
         part('Customer sources', async () => {
-          const srcs = must(await supabase.rpc('report_customer_sources', { p_from: null, p_to: null }));
+          const srcs = await must(cards.customer_sources);
           if (!cancelled) setTopSources((((srcs as any[]) ?? []).filter(r => Number(r.customers_count) > 0 || Number(r.surveys_count) > 0)
             .sort((a, b) => Number(b.customers_count) - Number(a.customers_count)).slice(0, 5)));
         }),
         part('Negative TikTok stock', async () => {
-          const neg = must(await supabase.rpc('tiktok_negative_stock_alerts'));
+          const neg = await must(tiles.negative_stock);
           if (!cancelled) setNegStock(((neg as any[]) ?? []).filter(n => Number(n.current_qty) < 0));
         }),
         part('Operations alerts', async () => {
-          const al = must(await supabase.rpc('dashboard_alerts_summary'));
+          const al = await must(cards.alerts);
           if (!cancelled) setAlerts(al ?? null);
         }),
-        // The FOC card: the last 30 days of the FOC report (the stores this login
-        // may see, settled invoices, by invoice date), its total and breakdown
-        // read from the same rows. The report returns store_id and foc_value.
+        // The FOC card: its total and breakdown from the same rows.
         part('FOC', async () => {
-          const focToday = singaporeToday();
-          const [lines, focStores] = await Promise.all([
-            supabase.rpc('report_foc_lines', { p_from: focWindowStart(focToday), p_to: focToday, p_store_id: null }),
-            supabase.from('stores').select('id,name'),
-          ]);
-          const fl = must(lines), st = must(focStores);
+          const fl = await must(cards.foc_lines), st = await must(cards.store_names);
           if (!cancelled) setFoc(focSnapshot((fl as any[]) ?? [], new Map(((st as any[]) ?? []).map(s => [s.id, s.name]))));
         }),
         // Same eligible-receipt basis as the period charts and sales reports.
         part("Today's sales", async () => {
-          const todaySummary: any = must(await supabase.rpc('dashboard_sales', { p_period: 'day' }));
-          if (!cancelled) { setTodaySales(Number(todaySummary?.sales ?? 0)); setTodayCount(Number(todaySummary?.invoice_count ?? 0)); }
+          try {
+            const todaySummary: any = await must(day.sales);
+            if (!cancelled) { setTodaySales(Number(todaySummary?.sales ?? 0)); setTodayCount(Number(todaySummary?.invoice_count ?? 0)); }
+          } finally { if (!cancelled) setTodayIn(true); }
         }),
         // Rentals out and overdue (Managers and above). Overdue is against
         // today in Singapore (427): before 8 am the UTC date is still yesterday.
         part('Rentals', async () => {
-          if (!manager) return;
-          const rents = await fetchAllFrom<any>('rentals', 'id,status,expected_return_date', q => q.in('status', ['paid', 'active']));
+          if (!tiles.rentals) return;
+          const rents = ((await must(tiles.rentals)) as any[]) ?? [];
           const today = singaporeToday();
           if (!cancelled) {
             setActiveRentals(rents.length);
             setOverdueRentals(rents.filter(r => r.expected_return_date && r.expected_return_date < today).length);
           }
         }),
-        // Low stock across warehouse + store inventory. Inventory and products
-        // are joined in the browser, so a truncated read would silently drop
-        // products out of the low-stock list instead of erroring: paged.
+        // Low stock across warehouse + store inventory.
         part('Low stock', async () => {
-          const [wh, st, prods, whs, sts] = await Promise.all([
-            fetchAllFrom<any>('warehouse_inventory'),
-            fetchAllFrom<any>('store_inventory'),
-            fetchAllFrom<any>('products', 'id,name,sku'),
-            fetchAllFrom<any>('warehouses', 'id,name'),
-            fetchAllFrom<any>('stores', 'id,name'),
-          ]);
-          const pMap = new Map(prods.map((p: any) => [p.id, p]));
-          const whMap = new Map(whs.map((w: any) => [w.id, w.name]));
-          const stMap = new Map(sts.map((s: any) => [s.id, s.name]));
-          const low: typeof lowStock = [];
-          wh.forEach((i: any) => {
-            if (i.low_stock_threshold > 0 && i.current_qty <= i.low_stock_threshold) {
-              const p = pMap.get(i.product_id);
-              if (p) low.push({ name: p.name, sku: p.sku, loc: `🏭 ${whMap.get(i.warehouse_id) ?? ''}`, qty: i.current_qty, threshold: i.low_stock_threshold });
-            }
-          });
-          st.forEach((i: any) => {
-            if (i.low_stock_threshold > 0 && i.current_qty <= i.low_stock_threshold) {
-              const p = pMap.get(i.product_id);
-              if (p) low.push({ name: p.name, sku: p.sku, loc: `🏪 ${stMap.get(i.store_id) ?? ''}`, qty: i.current_qty, threshold: i.low_stock_threshold });
-            }
-          });
-          if (!cancelled) setLowStock(low);
+          const low = ((await must(tiles.low_stock)) as LowStockRow[]) ?? [];
+          if (!cancelled) setLowStock(low.map(i => ({ name: i.name, sku: i.sku, loc: `${i.kind === 'warehouse' ? '🏭' : '🏪'} ${i.place ?? ''}`, qty: i.current_qty, threshold: i.low_stock_threshold })));
         }),
       ]);
       if (!cancelled) setAlertsError(problems.join(' · '));
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; daySales.current = null; };
   }, [profile?.role]);
-
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const [p, w, s] = await Promise.all([
-          supabase.from('products').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-          supabase.from('warehouses').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-          supabase.from('stores').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-        ]);
-        // A count that could not be read shows "—" and is named in the
-        // notice, never 0 (427, REPORTS-5).
-        const reads = [['Active products', p], ['Warehouses', w], ['Stores', s]] as const;
-        if (!cancelled) {
-          setCounts({
-            products: p.error ? null : p.count ?? 0,
-            warehouses: w.error ? null : w.count ?? 0,
-            stores: s.error ? null : s.count ?? 0,
-          });
-          setCountsError(reads.filter(([, r]) => r.error).map(([label, r]) => failure(label, r.error)).join(' · '));
-        }
-      } catch (error: any) {
-        if (!cancelled) setCountsError(failure('Counts', error));
-      } finally {
-        // The tiles stop showing "—" whatever happened (427).
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
 
   // "Unpaid commission": what affiliates are still owed, as the Commissions
   // page nets it (414); what is still to be recovered from them beside it.
@@ -523,7 +463,7 @@ const DashboardPage: React.FC = () => {
         </div>
       )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, marginBottom: 28 }}>
-        <StatCard icon={<CreditCard size={22} color="var(--success)" />} label={`Today's sales (${todayCount} paid)`} value={loading ? '—' : `S$${todaySales.toFixed(0)}`} tint="var(--success-light)" />
+        <StatCard icon={<CreditCard size={22} color="var(--success)" />} label={`Today's sales (${todayCount} paid)`} value={loading || !todayIn ? '—' : `S$${todaySales.toFixed(0)}`} tint="var(--success-light)" />
         <StatCard icon={<Package size={22} color="var(--primary)" />} label="Active products" value={loading || counts.products == null ? '—' : counts.products} tint="var(--primary-light)" />
         <StatCard icon={<Warehouse size={22} color="#b45309" />} label="Warehouses" value={loading || counts.warehouses == null ? '—' : counts.warehouses} tint="var(--accent-light)" />
         <StatCard icon={<Store size={22} color="var(--primary)" />} label="Stores" value={loading || counts.stores == null ? '—' : counts.stores} tint="var(--primary-light)" />

@@ -230,14 +230,19 @@ test('the Payment Summary gives each new method its own wallet column, after the
 
 // ── The pages read and show it ───────────────────────────────────────────────
 const page = read('src/pages/InvoicesPage.tsx');
+const opening = read('src/lib/invoices/openInvoice.ts');   // 571: what an invoice is opened with
 const customers = read('src/pages/CustomersPage.tsx');
 const panel = read('src/components/invoices/InvoiceFinancePanel.tsx');
 const guided = read('src/components/invoices/InvoiceGuidedAction.tsx');
 const therapy = read('src/pages/TherapyPage.tsx');
 
 test('the invoice page reads what each method can pay and each payment\'s sources, for this invoice only', () => {
-  assert.match(page, /supabase\.rpc\('invoice_wallet_availability', \{ p_invoice_id: inv\.id \}\)[\s\S]{0,120}if \(!superseded\(\)\) setPayAvail/);
-  assert.match(page, /supabase\.rpc\('invoice_payment_credit_sources', \{ p_invoice_id: inv\.id \}\)[\s\S]{0,120}if \(!superseded\(\)\) setPaySources/);
+  assert.match(opening, /const of = \{ p_invoice_id: id \};/);
+  assert.match(opening, /wallet_availability: async \(\) => \(\(await invoice\(\)\)\.customer_id \? supabase\.rpc\('invoice_wallet_availability', of\) : nothing\)/);
+  assert.match(opening, /payment_sources: \(\) => supabase\.rpc\('invoice_payment_credit_sources', of\)/);
+  assert.match(page, /const beside = [^\n]*\n\s*void read\.then\(\(\{ data, error \}\) => \{ if \(!superseded\(\)\) show\(data, error\); \}\);/, 'a slow answer for the invoice before is ignored');
+  assert.match(page, /beside\(rest\.wallet_availability, setPayAvail\)/);
+  assert.match(page, /if \(superseded\(\)\) return;[\s\S]{0,1600}setPaySources\(view\.payment_sources\.data \?\? \{\}\)/);
   assert.match(page, /payAvail\?\.invoice_id === detail\.id && payAvail\?\.customer_id === detail\.customer_id \? payAvail : null/,
     'another invoice\'s, or another customer\'s, figures are never offered');
   assert.match(page, /setPayAvail\(prev => \(prev\?\.invoice_id === inv\.id && prev\?\.customer_id === inv\.customer_id \? prev : null\)\)/,
@@ -268,10 +273,12 @@ test('every place a payment row is shown or printed uses its label with the sour
 });
 
 test('the copies wait for the payment sources they print', () => {
-  assert.match(page, /const sourcesLoaded = supabase\.rpc\('invoice_payment_credit_sources'/);
-  assert.match(page, /await Promise\.all\(\[namesLoaded, billToLoaded, goodsLoaded, sourcesLoaded\]\)/);
-  // A failed read never holds the copies: it settles either way.
-  assert.match(page, /setPaySources\(error \? \{\} : [^\n]*\n\s*\(\) => \{ if \(!superseded\(\)\) setPaySources\(\{\}\); \}\);/);
+  // 571: they are part of what the copies wait for as a whole (`view`), with the
+  // names, the "Bill to" line and the goods. A failed read never holds the
+  // copies (open-invoice-571.test.mjs fails each part in turn).
+  const show = page.slice(page.indexOf('const showDetail = async ('));
+  const order = ['await Promise.all([allParts(reads.view), readOwnRows(reads)])', 'setDetailNames(view.names.data)', "setBillToSource(view.bill_to.data || '-')", 'setPaySources(view.payment_sources.data ?? {})', 'setDetailLoadedFor(inv.id)'].map(s => show.indexOf(s));
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), `in this order: ${order}`);
 });
 
 test('the customer page shows the wallet by source and each purchase, the categories without sources', () => {

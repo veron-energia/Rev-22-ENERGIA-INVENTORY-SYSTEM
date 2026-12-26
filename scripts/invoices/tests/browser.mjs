@@ -34,7 +34,9 @@ const mock=`export const supabase={ from(table) {
  }}); return q;
  }, rpc(name,args) {
  window.__calls.push({name,args});
- let data=[];
+ let data=[],error=null;
+ // As the database answers without 571: the customer box then reads the customers itself.
+ if(name==='customer_picker'){data=null;error={code:'PGRST202',message:'no such function'};}
  if(name==='invoice_list_page'){
    const all=(window.__tables.invoices||[]).filter(i=>!i.deleted_at);
    const rows=all.map(i=>({...i,customer_name:(window.__tables.customers||[]).find(c=>c.id===i.customer_id)?.full_name??null}));
@@ -46,7 +48,7 @@ const mock=`export const supabase={ from(table) {
  if(name==='invoice_financial_position')data={total:100,net_received:100,outstanding:0,refund_due:0,status:'paid'};
  if(name==='invoice_refund_options')data={financial:{total:100,net_received:100,outstanding:0,refund_due:0,status:'paid'},sources:[],stock:[],benefits:[{id:'benefit',invoice_item_id:'line',customer_id:'customer',customer_name:'Test Customer',store_id:'store',benefit_kind:'paid',remaining_value:60,max_refund:50}],lines:[]};
  if(name==='invoice_benefit_review_options')data={lines:[]};
- const q=new Proxy({}, {get(_,key){if(key==='then')return (ok,bad)=>Promise.resolve({data,error:null}).then(ok,bad);return()=>q;}});return q;
+ const q=new Proxy({}, {get(_,key){if(key==='then')return (ok,bad)=>Promise.resolve({data,error}).then(ok,bad);return()=>q;}});return q;
  }};`;
 const result=await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import {BrowserRouter} from 'react-router-dom';import InvoicesPage from './src/pages/InvoicesPage';createRoot(document.getElementById('root')).render(<BrowserRouter><InvoicesPage/></BrowserRouter>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,define:{'import.meta.env':'{}'},format:'iife',write:false,plugins:[{name:'isolated-fixtures',setup(b){
  b.onResolve({filter:/(?:^|\/)supabase$/},()=>({path:'db',namespace:'fixture'}));

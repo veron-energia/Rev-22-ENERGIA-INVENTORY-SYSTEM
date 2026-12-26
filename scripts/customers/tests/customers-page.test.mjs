@@ -195,7 +195,7 @@ function createBackend(fx) {
       if (this.write) return { data: null, error: { message: 'permission denied for table ' + this.name } };
       if (this.kind === 'rpc') {
         const fn = b.handlers[this.name] ?? rpcs[this.name];
-        if (!fn) return { data: null, error: { message: `unknown rpc ${this.name}` } };
+        if (!fn) return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${this.name}` } };
         return { data: structuredClone(await fn(this.args)), error: null };
       }
       let rows = (tables()[this.name] ?? []).filter(r => this.filters.every(([c, v]) => (r[c] ?? null) === v));

@@ -45,7 +45,7 @@ const built = await build({
   bundle: true, write: false, format: 'esm', jsx: 'automatic', platform: 'browser', logLevel: 'silent',
   define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' },
   plugins: [{ name: 'stubs', setup(b) {
-    b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
+    b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
     b.onResolve({ filter: /(^|\/)context\/AuthContext$/ }, () => ({ path: 'auth', namespace: 'stub' }));
     b.onLoad({ filter: /^supabase$/, namespace: 'stub' }, () => ({ loader: 'js',
       contents: 'export const supabase = { rpc: (...a) => globalThis.__supabase.rpc(...a), storage: { from: (...a) => globalThis.__supabase.storage.from(...a) } };' }));

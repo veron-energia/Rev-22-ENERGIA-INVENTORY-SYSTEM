@@ -16,16 +16,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const page = readFileSync(new URL('../../../src/pages/InvoicesPage.tsx', import.meta.url), 'utf8');
+const list = readFileSync(new URL('../../../src/lib/invoices/listPage.ts', import.meta.url), 'utf8');
 const rpc  = readFileSync(new URL('../../../supabase/324_invoice_list_pagination.sql', import.meta.url), 'utf8');
 
 test('the page never pages through the whole customers table', () => {
-  const bulk = page.match(/fetchAll(?:From|Rows)[^\n]*customers/g) ?? [];
+  const bulk = `${page}\n${list}`.match(/fetchAll(?:From|Rows)[^\n]*customers/g) ?? [];
   assert.deepEqual(bulk, [], `whole-table customer reads reintroduced: ${bulk.join(' | ')}`);
 });
 
 test('every customer read is narrowed to named ids', () => {
-  const reads = page.match(/from\('customers'\)[\s\S]{0,220}?(?=;|\n\s*\n)/g) ?? [];
-  assert.ok(reads.length > 0, 'expected the page to still read customers by id');
+  const reads = [page, list].flatMap(source => source.match(/from\('customers'\)[\s\S]{0,220}?(?=;|\n\s*\n)/g) ?? []);
+  assert.ok(reads.length > 1, 'expected the page and its list to still read customers by id');
   for (const read of reads) {
     assert.match(read, /\.(in|eq)\(/, `an unnarrowed customers read: ${read.slice(0, 120)}`);
     assert.doesNotMatch(read, /select\('\*'\)/, `a customers read still asks for every column: ${read.slice(0, 120)}`);

@@ -2,13 +2,15 @@ import { useSearchParams } from 'react-router-dom';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { PRINT_CSS } from '../lib/printDoc';
 import { sendViaWhatsAppLink, sendViaEmailAttachment, saveDocumentFile, whatsappNumber, emailAddress, DocFormat,
-  openSendWindow, type EmailResult } from '../lib/sendDoc';
-import { PdfDoc, creditBalanceShown, type TotalsRow } from '../lib/invoicePdf';
+  openSendWindow, copyFiles, type EmailResult } from '../lib/sendDoc';
+import type { PdfDoc, TotalsRow } from '../lib/invoicePdf';
+import { fetchWhenIdle } from '../lib/onDemand';
 import { ExcelExportButton } from '../components/ExcelExport';
 import { PaymentSummaryExport } from '../components/PaymentSummaryExport';
 import { XeroExportButton } from '../components/XeroExport';
 import { supabase } from '../lib/supabase';
-import { fetchAllFrom } from '../lib/supabasePaging';
+import { appLists } from '../lib/appLists';
+import { allParts, anyUnread, settle, type PartAnswer } from '../lib/partReads';
 import type { FocReason, InvoiceRevision } from '../types';
 import { useAuth } from '../context/AuthContext';
 import DocumentLinksPanel from '../components/DocumentLinksPanel';
@@ -22,7 +24,7 @@ import { DISCOUNT_CHOICE_LABELS, discountChoicesFor, voucherCategory, isVoucherC
 import { SearchSelect, CustomerSearchSelect } from '../components/SearchSelect';
 import { canMakeInvoices } from '../lib/permissions/customers';
 import { mayChangeInvoiceAffiliate, INVOICE_AFFILIATE_LOCKED_HINT } from '../lib/customers/emailReferrerRules.mjs';
-import { QuickCustomerModal } from '../components/customers/QuickCustomerModal';
+import { QuickCustomerModal, quickCustomer } from '../components/customers/QuickCustomerOnDemand';
 import { CreditPackageSplitPanel } from '../components/CreditPackageSplitPanel';
 import { PremiumBundleSplitPanel } from '../components/PremiumBundleSplitPanel';
 import { Modal } from '../components/ui';
@@ -53,10 +55,15 @@ import { PaymentQrPopup, PaymentQrLineAction } from '../components/invoices/Paym
 import { paymentQrFor } from '../lib/invoices/paymentQr.mjs';
 import '../components/invoices/invoice-controls.css';
 
-import { fetchInvoicePage, fetchAllMatchingInvoices, fetchPaymentMethodNames, withPaymentLabels, type InvoiceListResult } from '../lib/invoices/listPage';
+import { readInvoicePage, invoiceWindow, methodNamesOf, mayHaveGoodsOut, fetchAllMatchingInvoices, withPaymentLabels,
+  type InvoiceListReads, type InvoiceListResult } from '../lib/invoices/listPage';
+import { readInvoice, readOwnRows, readCancelPlan, owesRefundOnCancelled, type InvoiceReads } from '../lib/invoices/openInvoice';
 import { createRefreshQueue, createStampedWriter, refreshCovers, pageAfterRefresh, announcedMatchesShown } from '../lib/invoices/listRefresh';
 import { useInvoiceLiveUpdates, type LiveChange } from '../hooks/useInvoiceLiveUpdates';
 import { okToDiscard } from '../hooks/useChangedSinceOpened';
+import { useResetOnChange } from '../hooks/useResetOnChange';
+import { useSharedLoad } from '../hooks/useSharedLoad';
+import { WaitingForLists } from '../components/WaitingForLists';
 import { calendarDate, displayDay, displayDateTime } from '../lib/calendarDates';
 import { readCreditBalanceForInvoice, creditBalanceHtml, paymentsTotal, fitCreditBalance, type CreditBalanceLine } from '../lib/invoices/creditBalanceLine.mjs';
 import { planCopyPages, paginatePrintCopies } from '../lib/invoices/printPages.mjs';
@@ -118,6 +125,8 @@ const StatusBadge: React.FC<{ s: InvoiceStatus }> = ({ s }) => {
   return <span className={`badge ${cls}`}>{INVOICE_STATUS_LABELS[s]}</span>;
 };
 
+/** What the affiliate fields show of an affiliate. */
+type AffiliateOption = { affiliate_id: string; full_name: string; phone?: string | null; email?: string | null };
 interface LineDraft { invoice_item_id?: string; unit_price?: number; saved_topup?: number; kind: 'product' | 'voucher' | 'promotion' | 'therapy' | 'special_product' | 'rental' | 'credit_package' | 'premium_bundle' | 'event_ticket';
   // Chosen under Service in the Items dropdown, before a service is picked. It
   // stays a 'product' line: only the dropdown and the list it offers differ.
@@ -412,6 +421,8 @@ const InvoicesPage: React.FC = () => {
   const [guidedOpen, setGuidedOpen] = useState(false);
   const [financeRequest, setFinanceRequest] = useState<{ mode: 'refund_due' | 'payment'; paymentId?: string } | null>(null);
   const [detail, setDetail] = useState<Invoice | null>(null);
+  // The reads the open invoice came with (571): its panels take theirs from here.
+  const [detailReads, setDetailReads] = useState<InvoiceReads | null>(null);
   const [detailItems, setDetailItems] = useState<InvoiceItem[]>([]);
   const [detailPromoItems, setDetailPromoItems] = useState<any[]>([]);      // fixed contents of promotions on this invoice
   const [detailSelections, setDetailSelections] = useState<any[]>([]);      // chosen items for this invoice
@@ -572,13 +583,9 @@ const InvoicesPage: React.FC = () => {
   // Every wallet payment method, switched off or deleted included: a payment
   // taken from the wallet still counts as one after its method is retired.
   const [walletMethodIds, setWalletMethodIds] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    supabase.from('payment_methods').select('id').eq('is_wallet_credit', true)
-      .then(({ data }) => { if (live && data) setWalletMethodIds((data as { id: string }[]).map(r => r.id)); });
-    return () => { live = false; };
-  }, []);
-  const [affiliateOptions, setAffiliateOptions] = useState<{ affiliate_id: string; full_name: string; phone: string }[]>([]);
+  // The affiliates to choose from: read when a field that offers them opens.
+  const [affiliateOptions, setAffiliateOptions] = useState<AffiliateOption[] | null>(null);
+  const [affiliatesLoading, setAffiliatesLoading] = useState(false);
   const [affiliateBusy, setAffiliateBusy] = useState(false);
   const [affiliateErr, setAffiliateErr] = useState<string | null>(null);
   const [effAffiliate, setEffAffiliate] = useState<any>(null);
@@ -618,8 +625,7 @@ const InvoicesPage: React.FC = () => {
     setFulfilBusy(false);
     if (error) { setFulfilErr(error.message); return; }
     noteLocalChangeRef.current([detail.id]);
-    const { data: inv } = await supabase.from('invoices').select('*').eq('id', detail.id).single();
-    if (inv) await openDetail(inv as Invoice);
+    await showSaved(detail.id);
     void refreshList({ afterSave: 'The fulfilment warehouse was saved', changed: [detail.id] });
   };
   const [focLine, setFocLine] = useState<InvoiceItem | null>(null);
@@ -630,10 +636,14 @@ const InvoicesPage: React.FC = () => {
   const [voucherStorePrices, setVoucherStorePrices] = useState<any[]>([]);
   const [promoStorePrices, setPromoStorePrices] = useState<any[]>([]);
 
+  /** A list is taken from an answer only: one that fails when it is asked for again leaves what is on screen. */
+  const take = ({ data, error }: PartAnswer, set: (rows: any) => void) => { if (!error) set(data ?? []); };
+
   /**
-   * The reference data the forms and labels need: stores, products, prices,
-   * payment methods, promotions, staff, the therapy catalogue. Loaded once,
-   * when the page opens.
+   * The reference data the forms and labels need, loaded once, when the page
+   * opens, in two requests side by side (571): these short lists, which the
+   * invoice list and Record Payment show, and the catalogue below. The list
+   * waits for the first only.
    *
    * It does NOT load invoices. The list is one page of a server-side query,
    * refreshed by refreshList() below. This used to be called loadAll() and was
@@ -641,68 +651,71 @@ const InvoicesPage: React.FC = () => {
    * the list exactly as it was (INVOICE_LIST_REFRESH.md). A save must call
    * refreshList(), never this.
    */
-  const loadReferenceData = useCallback(async () => {
-    setLoading(true);
-    const [st, pr, pm, pp, vc, pm2, cg, pit, co, si, prof, myStore, myStoreList, specialRes, utpk, utsp, vsp, psp, focr, services, serviceStores, sup, psu, cls] = await Promise.all([
-      supabase.from('stores').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      supabase.from('products').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      // The customers table is deliberately absent. It was read whole here —
-      // one request per thousand rows, every time the page opened — to label
-      // list rows the database already labels, and to feed a selector that
-      // searches the server itself.
-      supabase.from('payment_methods').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      fetchAllFrom<any>('store_product_prices', '*', q => q.is('deleted_at', null)),
-      supabase.from('vouchers').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      supabase.from('promotions').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      supabase.from('promotion_choice_groups').select('*'),
-      supabase.from('promotion_items').select('*'),
-      supabase.from('promotion_choice_options').select('*'),
-      supabase.from('store_inventory').select('store_id,product_id,current_qty'),
-      supabase.from('profiles').select('id,full_name,role,work_phone,is_active').is('deleted_at', null).eq('is_active', true),
-      supabase.rpc('my_assigned_store_id'),
-      supabase.rpc('my_assigned_stores'),
-      supabase.from('special_products').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      // therapy_package_rules was read here on every open and never used (CREATE-18).
-      supabase.from('unlimited_therapy_packages').select('*').is('deleted_at', null).eq('is_active', true).order('duration_months'),
-      supabase.from('unlimited_therapy_store_prices').select('*').is('deleted_at', null),
-      supabase.from('voucher_store_prices').select('*').is('deleted_at', null),
-      supabase.from('promotion_store_prices').select('*').is('deleted_at', null),
-      supabase.rpc('active_foc_reasons'),
-      supabase.from('therapy_services').select('*').eq('is_active', true).order('name'),
-      supabase.from('therapy_service_stores').select('*'),
-      supabase.from('suppliers').select('id,name,phone,is_active,deleted_at').order('name'),
-      supabase.from('product_suppliers').select('product_id,supplier_id'),
-      supabase.from('class_vouchers').select('voucher_id'),
-    ]);
-    if (!mountedRef.current) return;
-    setStores((st.data as Store[]) ?? []);
-    setProducts((pr.data as Product[]) ?? []);
-    setMethods((pm.data as PaymentMethod[]) ?? []);
-    setPrices(pp as StoreProductPrice[]);
-    setVouchers((vc.data as Voucher[]) ?? []);
-    setClassVoucherIds(((cls?.data as { voucher_id: string }[] | null) ?? []).map(r => r.voucher_id));
-    setPromotions((pm2.data as Promotion[]) ?? []);
-    setChoiceGroups((cg.data as PromotionChoiceGroup[]) ?? []);
-    setPromoItems((pit.data as any[]) ?? []);
-    setChoiceOptions((co.data as PromotionChoiceOption[]) ?? []);
-    setStoreInv((si.data as any[]) ?? []);
-    const allProfiles = (prof.data as Profile[]) ?? [];
-    setProfiles(allProfiles);
-    setAssignedStoreId((myStore.data as string | null) ?? null);
-    setMyStores((myStoreList.data as any[]) ?? []);
-    setSpecialProducts((specialRes.data as any[]) ?? []);
-    setSuppliers((sup.data as SupplierRow[]) ?? []);
-    setProductSuppliers((psu.data as ProductSupplierRow[]) ?? []);
-    setTherapyPackages((utpk?.data as any[]) ?? []);
-    setTherapyServices((services.data as any[]) ?? []);
-    setTherapyServiceStores((serviceStores.data as any[]) ?? []);
-    setTherapyPrices((utsp?.data as any[]) ?? []);
-    setVoucherStorePrices((vsp.data as any[]) ?? []);
-    setPromoStorePrices((psp.data as any[]) ?? []);
-    setFocReasons((focr?.data as FocReason[]) ?? []);
+  const [needLists, lists] = useSharedLoad(async () => {
+    const got = await allParts(appLists('stores', 'payment_methods', 'wallet_method_ids', 'profiles_active',
+      'my_assigned_store_id', 'my_assigned_stores'));
+    if (!mountedRef.current) return false;
+    take(got.stores, setStores);
+    take(got.payment_methods, setMethods);
+    take(got.wallet_method_ids, rows => setWalletMethodIds((rows as { id: string }[]).map(r => r.id)));
+    take(got.profiles_active, setProfiles);
+    if (!got.my_assigned_store_id.error) setAssignedStoreId(got.my_assigned_store_id.data ?? null);
+    take(got.my_assigned_stores, setMyStores);
     setLoading(false);
-  }, []);
-  useEffect(() => { void loadReferenceData(); }, [loadReferenceData]);
+    // Without the staff list nobody new can be ticked under "Served by"; who
+    // served an invoice, its copies and its correction do not need it.
+    const { profiles_active: _staff, ...needed } = got;
+    return !anyUnread(needed);
+  });
+  /**
+   * The catalogue: products, prices, vouchers, promotions, therapy and who
+   * supplies what. The forms are built from it, and a copy takes the name of a
+   * voucher's kind from it. Half of it is not enough to pick, price or save
+   * from: one list missing, and all are read again with the next invoice or
+   * form opened, or with Try again.
+   */
+  const [needCatalogue, catalogue] = useSharedLoad(async () => {
+    // The customers table is deliberately absent. It was read whole here —
+    // one request per thousand rows, every time the page opened — to label
+    // list rows the database already labels, and to feed a selector that
+    // searches the server itself.
+    const got = await allParts(appLists('products', 'store_product_prices', 'vouchers', 'class_vouchers', 'promotions',
+      'promotion_choice_groups', 'promotion_items', 'promotion_choice_options', 'store_inventory', 'special_products',
+      'suppliers', 'product_suppliers', 'therapy_packages', 'therapy_store_prices', 'therapy_services', 'therapy_service_stores',
+      'voucher_store_prices', 'promotion_store_prices', 'active_foc_reasons'));
+    if (!mountedRef.current) return false;
+    take(got.products, setProducts);
+    take(got.store_product_prices, setPrices);
+    take(got.vouchers, setVouchers);
+    take(got.class_vouchers, rows => setClassVoucherIds((rows as { voucher_id: string }[]).map(r => r.voucher_id)));
+    take(got.promotions, setPromotions);
+    take(got.promotion_choice_groups, setChoiceGroups);
+    take(got.promotion_items, setPromoItems);
+    take(got.promotion_choice_options, setChoiceOptions);
+    take(got.store_inventory, setStoreInv);
+    take(got.special_products, setSpecialProducts);
+    take(got.suppliers, setSuppliers);
+    take(got.product_suppliers, setProductSuppliers);
+    take(got.therapy_packages, setTherapyPackages);
+    take(got.therapy_store_prices, setTherapyPrices);
+    take(got.therapy_services, setTherapyServices);
+    take(got.therapy_service_stores, setTherapyServiceStores);
+    take(got.voucher_store_prices, setVoucherStorePrices);
+    take(got.promotion_store_prices, setPromoStorePrices);
+    take(got.active_foc_reasons, setFocReasons);
+    return !anyUnread(got);
+  });
+  // When the page opens, and again with the form if they could not be read then.
+  const needFormLists = useCallback(() => { void needLists(); void needCatalogue(); }, [needLists, needCatalogue]);
+  useEffect(needFormLists, [createOpen, needFormLists]);
+  // The Add a customer window is fetched before anybody needs it, so that a press seldom
+  // waits for it, and a release cannot take it away from a half-written invoice. What it
+  // does not cover: the connection lost in the very second its files are on their way. A
+  // browser that remembers a failed file then keeps the window shut until the page is
+  // loaded again: the second try asks anew for the window's own file, not for those it
+  // imports. The window says so, and how to go on without losing the invoice.
+  useEffect(() => (canAddCustomer(profile?.role) && !loading ? fetchWhenIdle(quickCustomer) : undefined), [profile?.role, loading]);
+  const formLists = lists === 'in' ? catalogue : lists;
 
   const storeName = (id: string) => stores.find(s => s.id === id)?.name ?? '—';
   const customerOf = (id: string | null | undefined) =>
@@ -1091,7 +1104,7 @@ const InvoicesPage: React.FC = () => {
     setCDiscountVoucher(''); setCServiceStaff([]); setCSavedStaff([]); setCErr(null);
     setCDiscountReason(''); setDiscountReasonErr(null); setDiscountBeforeEdit(0);
     setEditConflict(null); editBaseRef.current = null;
-    setKeptTicketOptions([]);
+    setKeptTicketOptions([]); setQuickCustomerFor(null);
   };
 
   // What the correction sends about money. Amount or date changes go through
@@ -1126,7 +1139,7 @@ const InvoicesPage: React.FC = () => {
 
   const handleCreate = async (opts?: { reasonGiven?: boolean }) => {
     // A second click while the first is in flight would create a second invoice.
-    if (cSaving) return;
+    if (cSaving || formLists !== 'in') return;
     // 416 rule 3: never after today in Singapore; a date once set stays set.
     const dateProblem = businessDateProblem(cBusinessDate, { editing: !!editingInvoiceId,
       savedDate: editingInvoiceId ? String(editBaseRef.current?.business_date ?? '') : null, today: singaporeToday() });
@@ -1450,13 +1463,11 @@ const InvoicesPage: React.FC = () => {
       // Creation succeeded. Continue into the invoice that was just made rather
       // than dropping back to the list, and let its own detail view say what it
       // needs — a payment, or an FOC confirmation, or nothing.
-      const { data: invRow, error: openError } = await supabase.from('invoices').select('*').eq('id', newInvoiceId).single();
-      if (openError || !invRow) {
+      try { await openById(newInvoiceId); }
+      catch {
         // The invoice EXISTS. Saying creation failed here, or inviting another
         // attempt, is how a duplicate gets made.
         setCreatedPending({ id: newInvoiceId, message: 'The invoice was created but could not be opened just now. It is saved — open it to continue.' });
-      } else {
-        await openDetail(invRow as Invoice);
       }
     }
     void refreshList({ afterSave: editingInvoiceId ? 'The correction was saved' : 'The invoice was created',
@@ -1502,7 +1513,7 @@ const InvoicesPage: React.FC = () => {
     if (!isStaff || !id || !['paid', 'partially_paid'].includes(String(detail?.status))
         || (detail as any)?.is_topup || (detail as any)?.is_exchange) return;
     let live = true;
-    void supabase.rpc('staff_may_correct_invoice', { p_invoice_id: id })
+    void (detailReads?.rest.staff_may_correct ?? supabase.rpc('staff_may_correct_invoice', { p_invoice_id: id }))
       .then(({ data }) => { if (live) setStaffMayCorrect(data === true); });
     return () => { live = false; };
   }, [isStaff, detail?.id, detail?.status]);
@@ -1742,16 +1753,23 @@ const InvoicesPage: React.FC = () => {
   };
 
   const loadAffiliateOptions = async () => {
+    setAffiliatesLoading(true);
     const { data } = await supabase.rpc('active_affiliates_for_picker');
-    setAffiliateOptions((data as any[]) ?? []);
+    setAffiliatesLoading(false);
+    if (data) setAffiliateOptions(data as AffiliateOption[]);
   };
-
-  // The affiliate that will actually be credited: the explicit choice on the
-  // invoice, or the customer's own referrer (Tier 1) when nothing is chosen.
-  const loadEffectiveAffiliate = async (invoiceId: string) => {
-    const { data } = await supabase.rpc('invoice_effective_affiliate', { p_invoice_id: invoiceId });
-    setEffAffiliate(data ?? null);
-  };
+  // What the affiliate fields offer, the invoice's own active affiliate always
+  // among them, so its name shows before (and without) the whole list.
+  const affiliateChoices = useMemo(() => {
+    const listed = affiliateOptions ?? [];
+    const own = effAffiliate?.is_active_affiliate && !listed.some(a => a.affiliate_id === effAffiliate.affiliate_id) ? [effAffiliate as AffiliateOption] : [];
+    return [...own, ...listed].map(a => ({
+      value: a.affiliate_id,
+      label: a.full_name,
+      sublabel: [a.phone, a.email].filter(Boolean).join(' · ') || undefined,
+      search: `${a.full_name} ${a.phone ?? ''} ${a.email ?? ''}`,
+    }));
+  }, [affiliateOptions, effAffiliate]);
 
   const changeInvoiceAffiliate = async (affiliateId: string | null) => {
     if (!detail) return;
@@ -1760,25 +1778,76 @@ const InvoicesPage: React.FC = () => {
     setAffiliateBusy(false);
     if (error) { setAffiliateErr(error.message); return; }
     noteLocalChangeRef.current([detail.id]);
-    await loadEffectiveAffiliate(detail.id);
-    const { data: invRow } = await supabase.from('invoices').select('*').eq('id', detail.id).single();
-    if (invRow) await openDetail(invRow as Invoice);
+    await showSaved(detail.id);
     void refreshList({ afterSave: 'The affiliate was saved', changed: [detail.id] });
   };
 
-  // Every detail load takes a ticket. A slower, older load that finishes after
-  // a newer one must not write its results over the top, and must not reopen an
-  // invoice the user has already navigated away from.
+  // Every load of an invoice takes a number when its reads go out, and the
+  // screen belongs to the newest load that took it over. A slower, older load
+  // that finishes after a newer one must not write its results over the top,
+  // and must not reopen an invoice the user has already navigated away from.
   const detailLoadSeq = useRef(0);
+  const detailTicket = useRef(0);
   const detailIdRef = useRef<string | null>(null);
+  // The last load that was already sent when a change to an invoice was
+  // announced. All its figures are read when it is sent (571), so a load up to
+  // that one may show the invoice as it was before, whenever its answer comes.
+  const changedAfterLoad = useRef(new Map<string, number>());
   // Closing the invoice forgets it: a live signal about it, or a slow open
-  // still in flight, must not bring it back.
+  // still in flight, must not bring it back. A payment typed on it goes with it.
   useEffect(() => {
     if (detail) return;
-    detailIdRef.current = null; detailLoadSeq.current++;
+    detailIdRef.current = null; detailTicket.current = ++detailLoadSeq.current; payTouchedRef.current = false;
     detailDataForRef.current = null; setDetailLoadedFor(null); setDetailReadsOut([]);
     setDetailStale(false); setDetailUpdatedNote(null); setDetailReloadError(null);
   }, [detail]);
+  // What a load asks for besides, as of the last render (refreshDetail is made
+  // once). The invoice that could not be read counts as not shown yet.
+  const detailAskRef = useRef({ staff: false, manages: false, shown: null as string | null, warehouses: true });
+  detailAskRef.current = { staff: isStaff, manages: isOwnerOrManager(profile?.role), shown: detailReloadError ? null : detail?.id ?? null, warehouses: warehouses.length === 0 };
+  const sendDetail = (id: string, known?: Invoice) => {
+    const { shown, ...ask } = detailAskRef.current;
+    return { seq: ++detailLoadSeq.current, reads: readInvoice(id, { ...ask, first: shown !== id, known }) };
+  };
+  /** The screen is this load's from here. The copy buttons and Correct / Edit
+   *  Invoice wait until all of it is in (detailLoadedFor), on a reload of the
+   *  open invoice too (Record Payment, an FOC change, a change from another
+   *  tab): a copy made before would show the invoice as it was, or mix the two. */
+  const takeScreen = (seq: number, id: string) => {
+    detailTicket.current = seq; detailIdRef.current = id;
+    setDetailLoadedFor(null); setPaymentRequestId(null);
+  };
+
+  /** Open an invoice from its row in the list: whatever was still loading is out. */
+  const openDetail = async (inv: Invoice) => {
+    const { seq, reads } = sendDetail(inv.id, inv);
+    takeScreen(seq, inv.id);
+    // The list row is the page's narrow shape (324): enough to show, not
+    // enough to correct from — it carries no notes, manual discount, voucher
+    // or instalment fields, and openEdit restores all of those from `detail`.
+    // Open from the full row, so nothing the form restores is silently blank.
+    const { data: fullRow } = await reads.view.invoice;
+    if (seq !== detailTicket.current) return;
+    if (fullRow) inv = fullRow as Invoice;
+    await showDetail(inv, reads, seq);
+  };
+  /**
+   * Read an invoice by its id and show it: one just made, the one a link names,
+   * or the open one again. Until its own rows are in the screen stays as it is,
+   * and so it does when they cannot be read, which is thrown; the copies of an
+   * open invoice wait meanwhile. A newer load that is in already is not written over.
+   * `partly`: with its row in but not its lines or payments, it opens all the
+   * same, as from the list: it says so, offers Reload, and nothing is made of it.
+   */
+  const openById = async (id: string, { wanted = () => true, deleted = true, partly = false }: { wanted?: () => boolean; deleted?: boolean; partly?: boolean } = {}) => {
+    const { seq, reads } = sendDetail(id);
+    const { data, error } = await (detailIdRef.current === id ? holdCopiesDuring(id, readOwnRows(reads)) : readOwnRows(reads));
+    if (seq < detailTicket.current || !wanted()) return;
+    if (error && !(partly && data)) throw error;
+    if (!data || (data.deleted_at && !deleted)) throw new Error('The invoice could not be read back.');
+    takeScreen(seq, id);
+    await showDetail(data as Invoice, reads, seq);
+  };
   /**
    * Reload the invoice that is open, by its own id.
    *
@@ -1794,16 +1863,14 @@ const InvoicesPage: React.FC = () => {
   const refreshDetail = useCallback(async (invoiceId: string) => {
     // Only the invoice that is open is reloaded: never one the user has since
     // closed or navigated away from.
-    if (detailIdRef.current !== invoiceId) return;
-    // The copies wait from here, not only once openDetail has the new row.
-    const { data, error } = await holdCopiesDuring(invoiceId, supabase.from('invoices')
-      .select('*').eq('id', invoiceId).is('deleted_at', null).maybeSingle());
-    if (error) throw error;
-    if (!data) throw new Error('The invoice could not be read back.');
-    if (detailIdRef.current !== invoiceId) return;
-    await openDetail(data as Invoice);
+    const open = () => detailIdRef.current === invoiceId;
+    if (open()) await openById(invoiceId, { wanted: open, deleted: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const notReloaded = (e?: { message?: string }) =>
+    setDetailReloadError(`This invoice could not be reloaded${e?.message ? ` (${e.message})` : ''}. Try again, or close and reopen it.`);
+  /** After a change whose saving the list reports: the open invoice as it is now, or as it was if it cannot be read. */
+  const showSaved = (invoiceId: string) => refreshDetail(invoiceId).catch(() => undefined);
 
   /** The payment form, empty; without an id nothing can be recorded from it (only readyPayment gives one). */
   const emptyPayment = (amount = 0, requestId: string | null = null) => {
@@ -1827,171 +1894,110 @@ const InvoicesPage: React.FC = () => {
     emptyPayment(Math.max(outstanding, 0), unknown ? sent.requestId : crypto.randomUUID());
   };
 
-  const openDetail = async (inv: Invoice) => {
-    const seq = ++detailLoadSeq.current;
-    detailIdRef.current = inv.id;
-    // The copy buttons and Correct / Edit Invoice wait for this load to finish
-    // (detailLoadedFor), from its very first read — on a reload of the open
-    // invoice too (Record Payment, an FOC change, a change from another tab):
-    // the screen is out of date from here, and a copy made before the new row,
-    // its payments, items and Bill To are all back would show the invoice as it
-    // was, or mix the two. A reload keeps its own rows on screen meanwhile;
-    // another invoice's rows go once its row is in (below).
-    setDetailLoadedFor(null); setPaymentRequestId(null);
-    const superseded = () => seq !== detailLoadSeq.current;
-    // The list row is the page's narrow shape (324): enough to show, not
-    // enough to correct from — it carries no notes, manual discount, voucher
-    // or instalment fields, and openEdit restores all of those from `detail`.
-    // Open from the full row, so nothing the form restores is silently blank.
-    const { data: fullRow } = await supabase.from('invoices').select('*').eq('id', inv.id).maybeSingle();
-    if (superseded()) return;
-    if (fullRow) inv = fullRow as Invoice;
-    setDetail(inv); setDetailFinancial(null); setDetailUsedValue(null);
-    // Still not ready (set above, before the first read): `detail` is the new
-    // row from here; another invoice's rows and typed payment go at once.
+  /**
+   * Put a load on screen, its row already in. What the window and the copies
+   * are made of comes in one piece; what stands beside it is shown as it comes.
+   * Nothing is written once a newer load has the screen.
+   */
+  const showDetail = async (inv: Invoice, reads: InvoiceReads, seq: number) => {
+    const { rest } = reads;
+    const superseded = () => seq !== detailTicket.current;
+    setDetail(inv); setDetailReads(reads); setDetailFinancial(null); setDetailUsedValue(null);
+    // Not ready yet (takeScreen): `detail` is the new row from here; another
+    // invoice's rows, affiliate and typed payment go at once. A reload keeps
+    // its own on screen meanwhile.
     if (detailDataForRef.current !== inv.id) {
       detailDataForRef.current = null;
       setDetailItems([]); setDetailPayments([]); setDetailRefunds(null); setDetailPromoItems([]); setDetailSelections([]);
       setDetailServiceStaff([]); setDetailExchange(null); setDetailRevisions([]);
-      emptyPayment();
+      setEffAffiliate(null); emptyPayment();
     }
-    setDetailStale(false); setDetailUpdatedNote(null); setDetailReloadError(null);
-    setDetailNames(null);
-    const namesLoaded = supabase.rpc('invoice_display_names', { p_invoice_id: inv.id })
-      .then(({ data }) => { if (!superseded()) setDetailNames(data ?? null); });
+    setDetailStale(seq <= (changedAfterLoad.current.get(inv.id) ?? 0)); setDetailUpdatedNote(null); setDetailReloadError(null);
+    setDetailNames(null); setBillToSource('-'); setDetailEvent(null); setEventTagErr(null); setRevisions([]);
     // 399: its goods: collected, to collect, handed over early. A part payment
     // asks what the customer took from these, so they are read before it can
     // be recorded (paymentBlocker). Before 399 is in the database there is
     // nothing to read and nothing to ask.
     setDetailGoods(null); setDetailGoodsErr(null); setGoodsUnavailable(false);
     setHandoverAnswer(null); setHandoverPick(emptyPick()); setGoodsModal(null); setGoodsNote(null);
-    const goodsLoaded = supabase.rpc('invoice_goods_status', { p_invoice_id: inv.id })
-      .then(({ data, error }) => {
-        if (superseded()) return;
-        if (!error) { setDetailGoods(goodsFromRpc(data)); return; }
-        if ((error as any).code === 'PGRST202' || /Could not find the function/i.test(error.message)) setGoodsUnavailable(true);
-        else setDetailGoodsErr(`The goods on this invoice could not be read (${error.message}). Reload the invoice before recording a part payment.`);
-      });
-    void loadAffiliateOptions();
-    void loadEffectiveAffiliate(inv.id);
     setSendErr(null); setSendNote(null); setCreditNote(null); setEmailRetry(null);
-    setRevisions([]);
-    supabase.rpc('invoice_revision_history', { p_invoice_id: inv.id })
-      .then(({ data }) => { if (!superseded()) setRevisions((data as any[]) ?? []); });
-    setBillToSource('-');
-    // Printed in Bill To, so a slow answer for the invoice before is ignored.
-    const billToLoaded = supabase.rpc('invoice_bill_to_source', { p_invoice_id: inv.id })
-      .then(({ data }) => { if (!superseded()) setBillToSource((data as string) || '-'); });
+
+    const beside = (read: Promise<PartAnswer>, show: (data: any, error: any) => void) =>
+      void read.then(({ data, error }) => { if (!superseded()) show(data, error); });
+    // The affiliate that will actually be credited: the explicit choice on the
+    // invoice, or the customer's own referrer (Tier 1) when nothing is chosen.
+    beside(rest.effective_affiliate, setEffAffiliate);
+    beside(rest.revision_history, data => setRevisions(data ?? []));
     // 417 (AFTER-14): the invoice's refund or cancellation request, waiting or
     // last. Without 417 in the database there is nothing to read, and the
     // invoice shows no banner, as before.
     setDetailRequest((r: any) => (r?.invoice_id === inv.id ? r : null));
-    supabase.rpc('invoice_request_status', { p_invoice_id: inv.id })
-      .then(({ data, error }) => { if (!superseded()) setDetailRequest(error ? null : (data ?? null)); });
-    void ensureCustomers([inv.customer_id]);
-    if (warehouses.length === 0) {
-      supabase.from('warehouses').select('id,name').is('deleted_at', null).order('name')
-        .then(({ data }) => setWarehouses((data as any[]) ?? []));
-    }
+    beside(rest.request, setDetailRequest);
+    void rest.warehouses?.then(({ data }) => setWarehouses(data ?? []));
     // The wallet Record Payment offers. A wallet loaded for a different customer
     // is dropped at once, and a slow answer for the invoice opened before this
     // one is ignored, so one customer's credit is never offered on another's
     // invoice. (Printing and sending read the balance afresh: creditBalanceNow.)
     setPayWallet((prev: any) => (prev?.customer_id && prev.customer_id === inv.customer_id ? prev : null));
-    if (inv.customer_id) {
-      supabase.rpc('customer_credit_balances', { p_customer_id: inv.customer_id })
-        .then(({ data }) => { if (!superseded()) setPayWallet(data ?? null); });
-    }
+    beside(rest.credit_balances, setPayWallet);
     // 443: the same care for what each wallet method can pay of this invoice
     // (read again with the invoice, so after each payment): figures read for
     // this invoice when it had another customer (Edit Invoice, here or in
     // another tab) are dropped at once, as the wallet is. Without 443 the read
     // answers with an error and the page shows what it showed before.
     setPayAvail(prev => (prev?.invoice_id === inv.id && prev?.customer_id === inv.customer_id ? prev : null));
-    if (inv.customer_id) {
-      supabase.rpc('invoice_wallet_availability', { p_invoice_id: inv.id })
-        .then(({ data, error }) => { if (!superseded()) setPayAvail(error ? null : ((data as WalletAvailability) ?? null)); });
-    }
+    beside(rest.wallet_availability, setPayAvail);
     // 476 (answer E): who receives a package's credit when it is not the
     // invoice's customer (a 'keep' change left its benefits with the buyer),
     // with the same care: an answer for this invoice's earlier customer is
     // dropped at once. Read only while Record Payment can show; without 476
     // the read answers with an error and no note shows.
     setPayReceivers(prev => (prev?.invoice_id === inv.id && prev?.customer_id === inv.customer_id ? prev : null));
-    if (inv.customer_id && !['paid', 'cancelled', 'refunded', 'completed_foc'].includes(inv.status)) {
-      supabase.rpc('invoice_credit_receivers', { p_invoice_id: inv.id })
-        .then(({ data, error }) => { if (!superseded()) setPayReceivers(error ? null : ((data as CreditReceivers) ?? null)); });
-    }
-    // And the sources of its wallet payments (CREDIT-SPLIT-13), which the
-    // copies print beside each one, so the copies wait for them (below): a
-    // payment just recorded or corrected is never printed without its source.
-    // A failed read (or a server before 443) prints the method's own name and
-    // never holds the copies.
-    const sourcesLoaded = supabase.rpc('invoice_payment_credit_sources', { p_invoice_id: inv.id })
-      .then(({ data, error }) => { if (!superseded()) setPaySources(error ? {} : ((data as Record<string, string[]>) ?? {})); },
-        () => { if (!superseded()) setPaySources({}); });
-    setDetailEvent(null); setEventTagErr(null);
-    const [items, pays, svc, financial, evt, refunds] = await Promise.all([
-      supabase.from('invoice_items').select('*').eq('invoice_id', inv.id),
-      supabase.from('invoice_payments').select('*').eq('invoice_id', inv.id),
-      supabase.from('invoice_service_staff').select('staff_id').eq('invoice_id', inv.id),
-      supabase.rpc('invoice_financial_position', { p_invoice_id: inv.id }),
-      // Which event this is a sale of, and the people on its tickets (370).
-      supabase.rpc('invoice_event_guests', { p_invoice_id: inv.id }),
-      // Its refunds: which went back into the wallet, under the wallet
-      // credit's line on the copies and the screen (13 Nov 2026).
-      supabase.from('invoice_refunds').select('id,payment_id,amount,credit_returned,created_at,reason').eq('invoice_id', inv.id),
-    ]);
+    beside(rest.credit_receivers, setPayReceivers);
+
+    const [view, own] = await Promise.all([allParts(reads.view), readOwnRows(reads)]);
+    // A newer load owns the screen from here: nothing below is this invoice's to set.
     if (superseded()) return;
-    setDetailEvent(evt.error ? null : (evt.data ?? null));
-    const its = (items.data as InvoiceItem[]) ?? [];
-    setDetailItems(its);
-    setDetailPayments((pays.data as InvoicePayment[]) ?? []);
-    setDetailRefunds(refunds.error ? null : ((refunds.data as WalletRefundLike[] | null) ?? []));
-    setDetailServiceStaff(((svc.data as any[]) ?? []).map(r => r.staff_id));
-    // Promotion contents: fixed items of the promotions on this invoice + this invoice's chosen selections.
-    const promoIds = its.filter(i => i.line_kind === 'promotion' && (i as any).promotion_id).map(i => (i as any).promotion_id);
-    const itemIds = its.map(i => i.id);
-    // The vouchers this invoice was given (on its lines or the whole
-    // invoice), whatever their state now, so a retired one still names its
-    // line and a correction restores it under its category.
-    const voucherIds = Array.from(new Set([...its.map(i => i.line_voucher_id), (inv as any).discount_voucher_id]
-      .filter(Boolean) as string[]));
-    const [pi, sel, usedVouchers] = await Promise.all([
-      promoIds.length ? supabase.from('promotion_items').select('*').in('promotion_id', promoIds) : Promise.resolve({ data: [] } as any),
-      itemIds.length ? supabase.from('invoice_promotion_selections').select('*').in('invoice_item_id', itemIds) : Promise.resolve({ data: [] } as any),
-      voucherIds.length ? supabase.from('vouchers').select('*').in('id', voucherIds) : Promise.resolve({ data: [] } as any),
-    ]);
-    // A newer open owns the screen from here: nothing below is this invoice's to set.
-    if (superseded()) return;
-    const used = ((usedVouchers?.data as Voucher[] | null) ?? []);
+    setDetailNames(view.names.data);
+    setBillToSource(view.bill_to.data || '-');
+    const noGoods = view.goods.error;
+    if (!noGoods) setDetailGoods(goodsFromRpc(view.goods.data));
+    else if (noGoods.code === 'PGRST202' || /Could not find the function/i.test(noGoods.message)) setGoodsUnavailable(true);
+    else setDetailGoodsErr(`The goods on this invoice could not be read (${noGoods.message}). Reload the invoice before recording a part payment.`);
+    // The sources of its wallet payments (443, CREDIT-SPLIT-13), which the copies
+    // print beside each one: a payment just recorded or corrected is never
+    // printed without its source. A failed read (or a server before 443) prints
+    // the method's own name and never holds the copies.
+    setPaySources(view.payment_sources.data ?? {});
+    setDetailEvent(view.event_guests.data);
+    setDetailItems(view.items.data ?? []);
+    setDetailPayments(view.payments.data ?? []);
+    setDetailRefunds(view.refunds.error ? null : (view.refunds.data ?? []));
+    setDetailServiceStaff(((view.service_staff.data ?? []) as { staff_id: string }[]).map(r => r.staff_id));
+    // Kept by id, so a retired voucher still names its line and a correction
+    // restores it under its category.
+    const used = (view.vouchers.data ?? []) as Voucher[];
     if (used.length) setSavedVouchers(prev => ({ ...prev, ...Object.fromEntries(used.map(v => [v.id, v])) }));
-    setDetailPromoItems((pi.data as any[]) ?? []);
-    setDetailSelections((sel.data as any[]) ?? []);
+    setDetailPromoItems(view.promotion_items.data ?? []);
+    setDetailSelections(view.promotion_selections.data ?? []);
     // Phase 13 — exchange context + revision history.
-    if ((inv as any).is_exchange) {
-      const { data: exd } = await supabase.rpc('exchange_invoice_details', { p_invoice_id: inv.id });
-      if (superseded()) return;
-      setDetailExchange(exd ?? null);
-    } else setDetailExchange(null);
-    const { data: revs } = await supabase.from('invoice_revisions')
-      .select('id, invoice_id, revision_no, edited_by, edit_reason, edited_at')
-      .eq('invoice_id', inv.id).order('revision_no', { ascending: false });
-    if (superseded()) return;
-    setDetailRevisions((revs as InvoiceRevision[]) ?? []);
-    setDetailFinancial(financial.data);
+    setDetailExchange(view.exchange.data);
+    setDetailRevisions(view.revisions.data ?? []);
+    for (const c of view.customer.data ?? []) {
+      customerAskedRef.current.add(c.id);
+      setCustomerById(cur => ({ ...cur, [c.id]: c }));
+    }
+    const financial = view.financial.data;
+    setDetailFinancial(financial);
     // 409: money still held on a cancelled invoice is only owed back in full
     // when its customer had nothing from it; the cancellation's own plan says
     // what was used. Read before "Record refund paid" is offered.
-    if (financial.data?.status === 'cancelled' && Number(financial.data?.refund_due ?? 0) > 0.005) {
-      supabase.rpc('invoice_action_plan', { p_invoice_id: inv.id, p_action: 'cancel', p_lines: [] })
-        .then(({ data, error }) => {
-          if (superseded()) return;
-          // Unreadable: offered, and the database refuses it if anything was used.
-          setDetailUsedValue(error ? [] : usedValueCodes(data as any));
-        });
+    if (owesRefundOnCancelled(financial)) {
+      beside(rest.cancel_plan.then(sent => (sent.data || sent.error ? sent : settle(() => readCancelPlan(inv.id)))),
+        // Unreadable: offered, and the database refuses it if anything was used.
+        (plan, error) => setDetailUsedValue(error ? [] : usedValueCodes(plan)));
     } else setDetailUsedValue([]);
-    readyPayment(inv.id, (pays.data as InvoicePayment[]) ?? [], Number(financial.data?.outstanding ?? 0));
+    readyPayment(inv.id, view.payments.data ?? [], Number(financial?.outstanding ?? 0));
     setPayQr(null);
     setPayInstalment({
       instalment_category: (inv as any).instalment_category ?? '',
@@ -1999,9 +2005,15 @@ const InvoicesPage: React.FC = () => {
       instalment_months: (inv as any).instalment_months ?? '',
     });
     setPayErr(null); setPayOutcome(null); setPayDate(singaporeToday());
-    // Everything the printed and sent copies read is in: they may be made now.
-    await Promise.all([namesLoaded, billToLoaded, goodsLoaded, sourcesLoaded]).catch(() => { /* the copy falls back to the page's own names */ });
+    // Only the list's narrow row is here, or no lines or payments: shown, but
+    // nothing is made from it.
+    if (!own.data || own.error) { notReloaded(own.error); return; }
+    // Everything the printed and sent copies are made of is in, once the stores,
+    // the payment methods and the names of the catalogue are too: they may be
+    // made now.
+    const [named] = await Promise.all([needLists(), needCatalogue()]);
     if (superseded()) return;
+    if (!named) { notReloaded(); return; }
     detailDataForRef.current = inv.id; setDetailLoadedFor(inv.id);
   };
 
@@ -2031,12 +2043,10 @@ const InvoicesPage: React.FC = () => {
     const review = searchParams.get('review');
     if (!review) return;
     let alive = true;
-    supabase.from('invoices').select('*').eq('id', review).single().then(({ data, error }) => {
+    openById(review, { wanted: () => alive, partly: true }).then(() => {
       if (!alive) return;
-      if (error) { setPayErr(error.message); return; }
-      void openDetail(data as Invoice);
       const next = new URLSearchParams(searchParams); next.delete('review'); setSearchParams(next, { replace: true });
-    });
+    }, error => { if (alive) setPayErr(error.message); });
     return () => { alive = false; };
   }, [searchParams]);
 
@@ -2074,7 +2084,7 @@ const InvoicesPage: React.FC = () => {
     if (error) { setFocErr(error.message); return; }
     if (detail) noteLocalChangeRef.current([detail.id]);
     setFocLine(null);
-    if (detail) { const { data: invRow } = await supabase.from('invoices').select('*').eq('id', detail.id).single(); if (invRow) await openDetail(invRow as Invoice); }
+    if (detail) await showSaved(detail.id);
     void refreshList({ afterSave: 'The FOC line was saved', changed: detail ? [detail.id] : [] });
   };
 
@@ -2085,7 +2095,7 @@ const InvoicesPage: React.FC = () => {
     setFocBusy(false);
     if (error) { setFocErr(error.message); return; }
     setRemoveFocLine(null); setRemoveFocReason('');
-    if (detail) { noteLocalChangeRef.current([detail.id]); await openDetail(detail); }
+    if (detail) { noteLocalChangeRef.current([detail.id]); await showSaved(detail.id); }
     void refreshList({ afterSave: 'The FOC was removed', changed: detail ? [detail.id] : [] });
   };
 
@@ -2204,7 +2214,7 @@ const InvoicesPage: React.FC = () => {
     // this invoice until it has been read again. What was being read before is
     // out: it may not know this payment yet.
     paySentRef.current = null;
-    if (detailIdRef.current === invoiceId) { detailLoadSeq.current++; emptyPayment(); }
+    if (detailIdRef.current === invoiceId) { detailTicket.current = ++detailLoadSeq.current; emptyPayment(); }
     // Terms for money that has actually been recorded. If this stamp fails the
     // payment still stands — the invoice simply shows no instalment terms, which
     // an edit can put right; it is not worth failing a taken payment over.
@@ -2223,14 +2233,12 @@ const InvoicesPage: React.FC = () => {
     // again, so it is reported as exactly that.
     noteLocalChangeRef.current([invoiceId]);
     // The payment is in but not yet on screen: no copy until it is.
-    const { data: invRow, error: refreshError } = await holdCopiesDuring(invoiceId,
-      supabase.from('invoices').select('*').eq('id', invoiceId).single());
-    if (refreshError || !invRow) {
+    try { await refreshDetail(invoiceId); }
+    catch {
       setPayOutcome('The payment was recorded. This invoice could not be reloaded just now — reopen it from the list to see its updated status. Do not record the payment again.');
       void refreshList({ afterSave: 'The payment was recorded', changed: [invoiceId] });
       return;
     }
-    await openDetail(invRow as Invoice);
     const taken = (res?.handover?.items ?? []) as { name: string; quantity: number }[];
     // 547: and the special, consignment and rental items recorded with it.
     const takenSpecial = (res?.handover?.specials ?? []) as { name: string; quantity: number; how: string }[];
@@ -2352,72 +2360,56 @@ const InvoicesPage: React.FC = () => {
     setCustomerById(cur => ({ ...cur, [id]: data }));
   }, []);
 
-  /** Payment methods for a set of invoices, in batches — one request per page
-   *  of rows, never one per row. Merged rather than replaced so an export can
-   *  add to what the page already resolved. Each request stamps the invoices
-   *  it is about to label; a slower, older response may not write a label a
-   *  newer request has since claimed. */
-  // The event each listed invoice is a sale of (370).
-  const loadEventsFor = useCallback(async (ids: string[]) => {
-    const wanted = ids.filter(Boolean);
-    if (wanted.length === 0) return;
-    const { data, error } = await supabase.rpc('invoice_events', { p_invoice_ids: wanted });
-    if (error || !mountedRef.current) return;
-    const out: Record<string, string> = Object.fromEntries(wanted.map(id => [id, '']));
-    for (const r of ((data as any[]) ?? [])) out[r.invoice_id] = r.event_name ?? '';
-    setEventByInvoice(prev => ({ ...prev, ...out }));
-  }, []);
-
-  // 399: which listed unpaid or part-paid invoices have goods out with the
-  // customer ("Goods out"), and how many. A failure leaves the badges off.
-  const loadGoodsOutFor = useCallback(async (ids: string[]) => {
-    const wanted = ids.filter(Boolean);
-    if (wanted.length === 0) return;
-    const { data, error } = await supabase.rpc('invoice_list_goods_out', { p_invoice_ids: wanted });
-    if (error || !mountedRef.current) return;
-    const out: Record<string, number> = Object.fromEntries(wanted.map(id => [id, 0]));
-    for (const r of ((data as any[]) ?? [])) out[r.invoice_id] = Number(r.quantity ?? 0);
-    setGoodsOutByInvoice(prev => ({ ...prev, ...out }));
-  }, []);
-
-  // The phones of a page's customers, read by id each time the page loads, so
-  // a number changed elsewhere shows on the next refresh. A failure leaves the
-  // names without a phone, as before.
-  const loadPhonesFor = useCallback(async (ids: (string | null | undefined)[]) => {
-    const wanted = Array.from(new Set(ids.filter(Boolean) as string[]));
-    if (wanted.length === 0) return;
-    const found: Record<string, string | null> = {};
-    for (let i = 0; i < wanted.length; i += 200) {
-      const slice = wanted.slice(i, i + 200);
-      const { data, error } = await supabase.from('customers').select('id, phone').in('id', slice);
-      if (error) { console.warn(`Customer phones not read for ${slice.length} customer(s): ${error.message}`); continue; }
-      for (const c of (data as any[]) ?? []) found[c.id] = c.phone ?? null;
-    }
-    if (!mountedRef.current || Object.keys(found).length === 0) return;
-    setPhoneById(prev => ({ ...prev, ...found }));
-  }, []);
-
-  // AFTER-6: the names come back from the read itself (fetchPaymentMethodNames),
-  // and a batch that could not be read leaves its rows as they were, never
-  // blank as if they had no payment. The export reads its own (withPaymentLabels).
-  const loadPaymentMethodsFor = useCallback(async (ids: string[]) => {
-    const missing = ids.filter(Boolean);
-    if (missing.length === 0) return;
-    const token = labelStamps.current.stamp(missing);
-    const { names, failed, error } = await fetchPaymentMethodNames(missing);
-    if (failed.length) console.warn(`Payment methods not read for ${failed.length} invoice(s): ${error ?? 'unknown'}`);
-    if (!mountedRef.current) return;
-    const unread = new Set(failed);
-    const current = missing.filter(id => labelStamps.current.accepts(id, token));
-    setPayMethodsByInvoice(prev => {
-      const next = { ...prev };
-      for (const id of current) if (!unread.has(id)) next[id] = names[id] ?? [];
-      return next;
+  /**
+   * What stands beside the listed rows, each part as it comes in: with the rows
+   * themselves, or right after them where the database answers one read at a
+   * time (readInvoicePage). A part that could not be read leaves its rows as
+   * they were.
+   */
+  const showBeside = useCallback((rows: Invoice[], reads: InvoiceListReads) => {
+    const ids = rows.map(r => r.id);
+    if (ids.length === 0) return;
+    // The phones of the page's customers, read each time the page loads, so a
+    // number changed elsewhere shows on the next refresh. A failure leaves the
+    // names without a phone, as before.
+    void reads.phones.then(({ data, error }) => {
+      if (error) { console.warn(`Customer phones not read for this page of invoices: ${error.message}`); return; }
+      if (!mountedRef.current) return;
+      setPhoneById(prev => ({ ...prev, ...Object.fromEntries((data as any[] ?? []).map(c => [c.id, c.phone ?? null])) }));
     });
-    setPayMethodsUnread(prev => {
-      const next = new Set(prev);
-      for (const id of current) { if (unread.has(id)) next.add(id); else next.delete(id); }
-      return next.size === prev.size && current.every(id => next.has(id) === prev.has(id)) ? prev : next;
+    // AFTER-6: methods that could not be read leave their rows as they were,
+    // never blank as if they had no payment. Each page stamps the invoices it
+    // is about to label; a slower, older answer may not write a label a newer
+    // one has since claimed. The export reads its own (withPaymentLabels).
+    const token = labelStamps.current.stamp(ids);
+    void reads.payment_methods.then(({ data, error }) => {
+      if (error) console.warn(`Payment methods not read for ${ids.length} invoice(s): ${error.message}`);
+      if (!mountedRef.current) return;
+      const current = ids.filter(id => labelStamps.current.accepts(id, token));
+      if (!error) {
+        const names = methodNamesOf(current, data);
+        setPayMethodsByInvoice(prev => ({ ...prev, ...Object.fromEntries(current.map(id => [id, names[id]])) }));
+      }
+      setPayMethodsUnread(prev => {
+        const next = new Set(prev);
+        for (const id of current) { if (error) next.add(id); else next.delete(id); }
+        return next.size === prev.size && current.every(id => next.has(id) === prev.has(id)) ? prev : next;
+      });
+    });
+    // The event each listed invoice is a sale of (370).
+    void reads.events.then(({ data, error }) => {
+      if (error || !mountedRef.current) return;
+      const out: Record<string, string> = Object.fromEntries(ids.map(id => [id, '']));
+      for (const r of (data as any[] ?? [])) out[r.invoice_id] = r.event_name ?? '';
+      setEventByInvoice(prev => ({ ...prev, ...out }));
+    });
+    // 399: which listed unpaid or part-paid invoices have goods out with the
+    // customer ("Goods out"), and how many. A failure leaves the badges off.
+    void reads.goods_out.then(({ data, error }) => {
+      if (error || !mountedRef.current) return;
+      const out: Record<string, number> = Object.fromEntries(rows.filter(mayHaveGoodsOut).map(r => [r.id, 0]));
+      for (const r of (data as any[] ?? [])) out[r.invoice_id] = Number(r.quantity ?? 0);
+      setGoodsOutByInvoice(prev => ({ ...prev, ...out }));
     });
   }, []);
 
@@ -2434,10 +2426,12 @@ const InvoicesPage: React.FC = () => {
   const loadPage = useCallback(async (which: number, opts: { background?: boolean } = {}): Promise<boolean> => {
     const ticket = ++pageRequestRef.current;
     const startedAt = Date.now();
+    void needLists();   // the names the rows show; asked again here only if they could not be read
     if (opts.background) setRefreshing(true);
     else { foregroundTicketRef.current = ticket; setPageLoading(true); setPageError(null); }
     try {
-      const res = await fetchInvoicePage({ ...listQuery, page: which, pageSize });
+      const reads = readInvoicePage({ ...listQuery, page: which, pageSize });
+      const res = invoiceWindow(await reads.page, pageSize);
       if (ticket !== pageRequestRef.current || !mountedRef.current) return true;   // a newer request won
       lastRefreshStartedRef.current = startedAt;
       // Deleting or filtering can strand the viewer past the end; step back
@@ -2449,10 +2443,7 @@ const InvoicesPage: React.FC = () => {
       setPageCount(res.pages); setPageSummary(res.summary);
       setPageError(null); setRefreshError(null);
       rememberNames(res.rows as any[]);
-      void loadPhonesFor(res.rows.map(r => r.customer_id));
-      void loadPaymentMethodsFor(res.rows.map(r => r.id));
-      void loadEventsFor(res.rows.map(r => r.id));
-      void loadGoodsOutFor(res.rows.filter(r => ['draft', 'unpaid', 'partially_paid'].includes(String(r.status))).map(r => r.id));
+      showBeside(res.rows, reads);
       return true;
     } catch (e: any) {
       if (ticket !== pageRequestRef.current || !mountedRef.current) return true;
@@ -2468,10 +2459,11 @@ const InvoicesPage: React.FC = () => {
         else if (ticket === foregroundTicketRef.current) setPageLoading(false);
       }
     }
-  }, [listQuery, pageSize, loadPaymentMethodsFor, loadPhonesFor, rememberNames]);
+  }, [listQuery, pageSize, needLists, showBeside, rememberNames]);
 
-  // Any change to what is being asked for goes back to page one.
-  useEffect(() => { setPage(1); }, [listQuery, pageSize]);
+  // Any change to what is being asked for goes back to page one, before
+  // anything is asked: never the old page of the new list first.
+  useResetOnChange([listQuery, pageSize], () => setPage(1));
   // A reversed range is never sent. The list keeps its last good result and
   // the inputs say what is wrong, rather than the server refusing, or worse,
   // the dates being quietly swapped.
@@ -2548,19 +2540,18 @@ const InvoicesPage: React.FC = () => {
     setCorrectionPreview(null); setCErr(null);
   };
   /** Closes the invoice form. Its correction summary goes with it, so the
-   *  next Correct or Edit Invoice opens unlocked (CREATE-5). */
+   *  next Correct or Edit Invoice opens unlocked (CREATE-5), and so does its
+   *  Add a customer window, which would open over the next form (571). */
   const closeEditor = () => {
     setCreateOpen(false); setEditingInvoiceId(null); setEditingPaid(false); setStockReviewFor(null);
     setCorrectionPreview(null); setCorrectionNotice(null); correctionReviewedRef.current = null;
-    setReasonOpen(false); setReasonErr(null);
+    setReasonOpen(false); setReasonErr(null); setQuickCustomerFor(null);
   };
   const discardAndReopen = async () => {
     const id = editingIdRef.current;
     setCreateOpen(false); setEditingInvoiceId(null); setEditingPaid(false); setStockReviewFor(null);
-    setEditConflict(null); setCorrectionPreview(null); setCErr(null); setReasonOpen(false); setReasonErr(null);
-    if (!id) return;
-    const { data } = await supabase.from('invoices').select('*').eq('id', id).is('deleted_at', null).maybeSingle();
-    if (data) void openDetail(data as Invoice);
+    setEditConflict(null); setCorrectionPreview(null); setCErr(null); setReasonOpen(false); setReasonErr(null); setQuickCustomerFor(null);
+    if (id) await openById(id, { deleted: false }).catch(() => undefined);
   };
   const conflictRows = (before: Invoice | null, after: Invoice) => {
     const b: any = before ?? {}; const a: any = after;
@@ -2596,7 +2587,7 @@ const InvoicesPage: React.FC = () => {
     const id = detailIdRef.current; if (!id) return;
     setDetailStale(false); setDetailReloadError(null);
     try { await refreshDetail(id); }
-    catch (e: any) { if (detailIdRef.current === id) setDetailReloadError(`This invoice could not be reloaded${e?.message ? ` (${e.message})` : ''}. Try again, or close and reopen it.`); }
+    catch (e: any) { if (detailIdRef.current === id) notReloaded(e); }
   };
   // The payment entry counts as touched once it changes after the invoice was
   // opened. The first run after opening is the reset itself and is skipped.
@@ -2627,6 +2618,7 @@ const InvoicesPage: React.FC = () => {
       && change.at - recent.at < 3000 && ids.every(id => recent.ids.has(id));
     if (!duplicate && ids.length > 0) {
       recentChangeRef.current = { at: change.at, ids: new Set(ids), source: change.source };
+      for (const id of ids) changedAfterLoad.current.set(id, detailLoadSeq.current);
       if (createOpenRef.current && editingIdRef.current && ids.includes(editingIdRef.current)) markEditConflict();
       if (detailIdRef.current && ids.includes(detailIdRef.current)) noteDetailChanged();
     }
@@ -2855,11 +2847,14 @@ const InvoicesPage: React.FC = () => {
   };
   /** Why a PDF or image copy went without the line, once it has been drawn. */
   const pdfCreditMissing = (built: { pdf: PdfDoc; unreadable: boolean }): 'unreadable' | 'no-room' | null =>
-    built.unreadable ? 'unreadable' : creditBalanceShown(built.pdf) === 'none' ? 'no-room' : null;
+    built.unreadable ? 'unreadable' : copyFiles.ready?.creditBalanceShown(built.pdf) === 'none' ? 'no-room' : null;
   // The open invoice's own rows are loaded: its copies may be made, and it may
   // be corrected (Correct / Edit Invoice build their form from those rows).
   const docReady = !!detail && detailLoadedFor === detail.id && !detailReadsOut.some(h => h.invoiceId === detail.id);
   const docWaitTitle = docReady ? undefined : 'Loading this invoice…';
+  // What draws a PDF comes while the invoice is looked at (571): a phone opens its
+  // share sheet only while the tap counts.
+  useEffect(() => (docReady ? fetchWhenIdle(copyFiles) : undefined), [docReady]);
   // 399: goods a customer takes on an unpaid or part-paid invoice with no
   // payment (a later visit). Anyone who may record a payment here may.
   // 547 (the Owner, 27 Nov 2026): and special, consignment or rental items,
@@ -3644,7 +3639,7 @@ const InvoicesPage: React.FC = () => {
                       {eventByInvoice[inv.id] && (
                         <div><span className="badge badge-primary" style={{ fontSize: 10 }} title="Event sale">🎉 {eventByInvoice[inv.id]}</span></div>
                       )}
-                      {['draft', 'unpaid', 'partially_paid'].includes(String(inv.status)) && (() => {
+                      {mayHaveGoodsOut(inv) && (() => {
                         const b = goodsOutBadge(goodsOutByInvoice[inv.id]);
                         return b ? <div><span className="badge badge-accent" style={{ fontSize: 10 }} title={b.title}
                           data-testid="invoice-goods-out">{b.label}</span></div> : null;
@@ -3738,7 +3733,7 @@ const InvoicesPage: React.FC = () => {
 
       {createOpen && (
         <Modal title={editingPaid ? "Correct Invoice" : editingInvoiceId ? "Edit Invoice" : "New Invoice"} wide confirmClose onClose={closeEditor}
-          footer={<><button className="btn btn-secondary" onClick={closeEditor}>Cancel</button>{!splitMode && !correctionPreview && <button className="btn btn-primary" onClick={() => void handleCreate()} disabled={cSaving || previewing}>{previewing ? 'Checking…' : cSaving ? 'Saving…' : editingInvoiceId ? 'Review Changes' : 'Create Invoice'}</button>}</>}>
+          footer={<><button className="btn btn-secondary" onClick={closeEditor}>Cancel</button>{!splitMode && !correctionPreview && <button className="btn btn-primary" onClick={() => void handleCreate()} disabled={cSaving || previewing || formLists !== 'in'}>{previewing ? 'Checking…' : cSaving ? 'Saving…' : editingInvoiceId ? 'Review Changes' : 'Create Invoice'}</button>}</>}>
           <div className="form-grid">
           {/* CREATE-5: locked while its summary is open, so what is saved is
               what was reviewed. Back to the form unlocks it. */}
@@ -3831,12 +3826,7 @@ const InvoicesPage: React.FC = () => {
                     emptyLabel="No affiliate matches"
                     value={cAffiliate}
                     onChange={v => { setCAffiliate(v); setAffTouched(true); }}
-                    options={affiliateOptions.map((a: any) => ({
-                      value: a.affiliate_id,
-                      label: a.full_name,
-                      sublabel: [a.phone, a.email].filter(Boolean).join(' · ') || undefined,
-                      search: `${a.full_name} ${a.phone ?? ''} ${a.email ?? ''}`,
-                    }))} />
+                    options={affiliateChoices} loading={affiliatesLoading} />
                   <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
                     Changing this reverses the affiliate commission and re-earns it for whoever is
                     selected here.
@@ -3844,7 +3834,7 @@ const InvoicesPage: React.FC = () => {
                   </>) : (<>
                   <div data-correction-affiliate-readonly style={{ fontSize: 13 }}>
                     {cAffiliate
-                      ? (affiliateOptions.find((a: any) => a.affiliate_id === cAffiliate)?.full_name ?? 'An affiliate who is no longer active')
+                      ? (affiliateChoices.find(a => a.value === cAffiliate)?.label ?? (affiliatesLoading ? 'Loading…' : 'An affiliate who is no longer active'))
                       : 'None chosen for this invoice'}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>{INVOICE_AFFILIATE_LOCKED_HINT}</div>
@@ -3957,7 +3947,7 @@ const InvoicesPage: React.FC = () => {
                       </div>
                     );
                   })}
-                  {paymentsBeforeEdit.length > 0 && (() => {
+                  {paymentsBeforeEdit.length > 0 && formLists === 'in' && (() => {
                     // The same arithmetic the preview does, against the form's live total.
                     const kept = paymentsBeforeEdit.reduce((sum, p2) => {
                       const e = payEdits[p2.id];
@@ -4039,7 +4029,7 @@ const InvoicesPage: React.FC = () => {
                 ) : isStaff && myStores.length <= 1 ? (
                   <input value={myStores[0]?.store_name
                     ?? stores.find(s => s.id === (assignedStoreId ?? ''))?.name
-                    ?? 'No store assigned'} disabled style={{ background: 'var(--surface-2)' }} />
+                    ?? (lists === 'in' ? 'No store assigned' : 'Loading…')} disabled style={{ background: 'var(--surface-2)' }} />
                 ) : (
                   <select value={activeStore} disabled={!!editingInvoiceId && !isOwnerOrManager(profile?.role)}
                     title={editingInvoiceId ? "The store cannot be changed on an existing invoice" : undefined}
@@ -4183,7 +4173,8 @@ const InvoicesPage: React.FC = () => {
               />
             )}
 
-            {!splitMode && (<ExchangeLines locked={correctingExchange}>
+            {!splitMode && formLists !== 'in' && <WaitingForLists state={formLists} what="products and prices" retry={needFormLists} />}
+            {!splitMode && formLists === 'in' && (<ExchangeLines locked={correctingExchange}>
             {effectiveStore && (
               <div>
                 <label>Items <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>— products and services (priced at this store) or sellable vouchers</span></label>
@@ -5063,7 +5054,7 @@ const InvoicesPage: React.FC = () => {
             )}
             <InvoiceFinancePanel invoiceId={detail.id} canManage={isOwnerOrManager(profile?.role)} role={profile?.role} payments={detailPayments} methods={methods} stores={stores}
               paymentLabel={(paymentId, fallback) => paymentLabel(detailPayments.find(x => x.id === paymentId) ?? { id: paymentId }, fallback)}
-              usedValue={detailUsedValue}
+              usedValue={detailUsedValue} reads={detailReads?.rest}
               requestedMode={financeRequest?.mode ?? null} requestedPaymentId={financeRequest?.paymentId ?? null}
               onRequestHandled={() => setFinanceRequest(null)}
               onActiveChange={active => { financeActiveRef.current = active; }}
@@ -5072,13 +5063,13 @@ const InvoicesPage: React.FC = () => {
                 // failure: said beside the invoice, never as a failed action.
                 const id = detail.id;
                 noteLocalChangeRef.current([id]);
-                try { await refreshDetail(id); setDetailReloadError(null); }
+                try { await refreshDetail(id); }
                 catch (e: any) {
                   setDetailReloadError(`The change was saved. This invoice could not be reloaded just now${e?.message ? ` (${e.message})` : ''} — reload to see its updated figures. Do not repeat the action.`);
                 }
                 void refreshList({ afterSave: 'The change was saved', changed: [id] });
               }} />
-            {isOwnerOrManager(profile?.role) && <DocumentLinksPanel key={detail.id} docKind="invoice" docId={detail.id} reloadKey={linksKey} />}
+            {isOwnerOrManager(profile?.role) && <DocumentLinksPanel key={detail.id} docKind="invoice" docId={detail.id} reloadKey={linksKey} first={detailReads?.rest.document_links} />}
             {focErr && <div className="alert alert-danger" style={{ fontSize: 12.5 }}>{focErr}</div>}
             {detailExchange?.found && (
               <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', background: 'var(--surface-2)', fontSize: 12.5 }}>
@@ -5174,12 +5165,8 @@ const InvoicesPage: React.FC = () => {
                     value={(detail as any).affiliate_id ?? ((detail as any).affiliate_selection_explicit ? 'none' : effAffiliate?.affiliate_id ?? '')}
                     disabled={affiliateBusy}
                     onChange={v => changeInvoiceAffiliate(v === '' || v === 'none' ? null : v)}
-                    options={[{ value: 'none', label: 'None — no affiliate for this invoice' }, ...affiliateOptions.map((a: any) => ({
-                      value: a.affiliate_id,
-                      label: a.full_name,
-                      sublabel: [a.phone, a.email].filter(Boolean).join(' · ') || undefined,
-                      search: `${a.full_name} ${a.phone ?? ''} ${a.email ?? ''}`,
-                    }))]} />
+                    options={[{ value: 'none', label: 'None — no affiliate for this invoice' }, ...affiliateChoices]}
+                    loading={affiliatesLoading} onOpen={() => void loadAffiliateOptions()} />
                   {affiliateBusy && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Saving…</span>}
                 </div>
                 ) : (
@@ -5219,7 +5206,7 @@ const InvoicesPage: React.FC = () => {
             )}
 
             {/* 538 (M12, 25 Nov 2026): the Owner corrects this invoice's kept commission rates and line kinds. */}
-            {isOwner(profile?.role) && <div><CommissionBasisCorrection invoiceId={detail.id} role={profile?.role} onSaved={() => { void refreshDetail(detail.id).catch(() => undefined); }} /></div>}
+            {isOwner(profile?.role) && <div><CommissionBasisCorrection invoiceId={detail.id} role={profile?.role} onSaved={() => { void showSaved(detail.id); }} /></div>}
 
             {revisions.length > 0 && (
               <div style={{ background: 'var(--surface-2)', borderRadius: 'var(--radius-sm)', padding: 10 }}>
@@ -5610,12 +5597,8 @@ const InvoicesPage: React.FC = () => {
           <div>
             {createdPending.message}
             <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-              <button className="btn btn-secondary btn-sm" onClick={async () => {
-                const { data, error } = await supabase.from('invoices').select('*').eq('id', createdPending.id).single();
-                if (error || !data) return;
-                setCreatedPending(null);
-                await openDetail(data as Invoice);
-              }}>Open the invoice</button>
+              <button className="btn btn-secondary btn-sm" onClick={() => void openById(createdPending.id)
+                .then(() => setCreatedPending(null), () => undefined)}>Open the invoice</button>
               <button className="btn btn-secondary btn-sm" onClick={() => setCreatedPending(null)}>Dismiss</button>
             </div>
           </div>
@@ -5701,7 +5684,7 @@ const InvoicesPage: React.FC = () => {
         <Modal title="Make line FOC" maxWidth={420} onClose={() => setFocLine(null)}
           footer={<>
             <button className="btn btn-secondary" onClick={() => setFocLine(null)}>Cancel</button>
-            <button className="btn btn-primary" onClick={handleApplyLineFoc} disabled={focBusy || lineHasDiscount(focLine)}>
+            <button className="btn btn-primary" onClick={handleApplyLineFoc} disabled={focBusy || lineHasDiscount(focLine) || catalogue !== 'in'}>
               {focBusy ? 'Applying…' : 'Apply FOC'}
             </button>
           </>}>
@@ -5732,10 +5715,10 @@ const InvoicesPage: React.FC = () => {
             </div>
             <div>
               <label>Reason <span style={{ color: 'var(--danger)' }}>*</span></label>
-              <select value={focReasonId} onChange={e => setFocReasonId(e.target.value)}>
+              {catalogue === 'in' ? <select value={focReasonId} onChange={e => setFocReasonId(e.target.value)}>
                 <option value="">— Select a reason —</option>
                 {focReasons.map(r => <option key={r.id} value={r.id}>{r.label}{r.requires_note ? ' (note required)' : ''}</option>)}
-              </select>
+              </select> : <WaitingForLists state={catalogue} what="reasons" retry={needFormLists} />}
             </div>
             <div>
               <label htmlFor="foc-note">Note (internal, not printed)</label>

@@ -125,12 +125,14 @@ const SurveyDetailModal: React.FC<{
       return;
     }
     if (reseed) setLoading(true);
-    const { data: r, error } = await supabase.rpc('health_survey_detail', { p_survey_id: sid });
+    const [{ data: r, error }, { data: nz }] = await Promise.all([
+      supabase.rpc('health_survey_detail', { p_survey_id: sid }),
+      supabase.rpc('consultant_notes_for', { p_survey_id: sid, p_customer_id: null }),
+    ]);
     if (error) { setErr(error.message); setLoading(false); return; }
     setData(r);
     const survey = (r as any)?.survey;
     if (reseed) seedReview(survey);
-    const { data: nz } = await supabase.rpc('consultant_notes_for', { p_survey_id: sid, p_customer_id: null });
     setNotes((nz as any[]) ?? []);
     if (survey?.customer_id) {
       // The customer's own date of birth: changing one already filled in is

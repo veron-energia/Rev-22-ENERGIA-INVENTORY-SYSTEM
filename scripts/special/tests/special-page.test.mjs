@@ -78,6 +78,7 @@ const STUBS = {
   send: `const S = () => globalThis.__SEND__;
     export const whatsappNumber = p => (p ? String(p).replace(/\\D/g, '') : null);
     export const emailAddress = e => (e ? String(e) : null);
+    export const copyFiles = { ready: undefined, load: async () => { S().copyFiles = (S().copyFiles ?? 0) + 1; } };
     export function openSendWindow() { S().events.push('open'); return S().win; }
     export async function sendViaWhatsAppLink(a, o) { S().events.push('wa'); S().wa.push({ a, o }); return S().waReply(a, o); }
     export async function sendViaEmailAttachment(a) { S().events.push('email'); S().email.push(a); return S().emailReply(a); }`,
@@ -103,7 +104,7 @@ await build({
       b.onResolve({ filter: /^react-dom(?:\/.*)?$/ }, a => ({ path: require.resolve(a.path), external: true }));
       b.onResolve({ filter: /^react-router-dom$/ }, () => ({ path: 'router', namespace: 's' }));
       b.onResolve({ filter: /^lucide-react$/ }, () => ({ path: 'lucide', namespace: 's' }));
-      b.onResolve({ filter: /\/lib\/supabase$/ }, () => ({ path: 'sb', namespace: 's' }));
+      b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'sb', namespace: 's' }));
       b.onResolve({ filter: /\/lib\/sendDoc$/ }, () => ({ path: 'send', namespace: 's' }));
       b.onResolve({ filter: /\/lib\/invoicePdf$/ }, () => ({ path: 'pdf', namespace: 's' }));
       b.onResolve({ filter: /\/lib\/printDoc$/ }, () => ({ path: 'print', namespace: 's' }));
@@ -166,7 +167,8 @@ function makeSupabase(rpcReply) {
     globalThis.__SEND__?.events.push(`rpc:${name}`);
     const r = rpcReply(name, args);
     if (r !== undefined) return r;
-    if (name === 'special_docs_awaiting_fulfilment') return { data: [], error: null };
+    // This database has no combined reads (571): the page makes its own (special-571.test.mjs has both).
+    if (name === 'special_page' || name === 'app_lists') return { data: null, error: { code: 'PGRST202', message: `no function ${name}` } };
     return { data: [], error: null };
   };
   return { calls, rpcArgs: [], sb: { from, rpc } };
@@ -407,6 +409,28 @@ test('WhatsApp: the window opens in the click, before anything is awaited, and g
     assert.deepEqual(a.pdf.payDetails, ['CIMB UEN: T00FX0002B']);
     assert.match(ui.text(), /WhatsApp should now be open with the link to RNT-2026-9901; send the message there\./);
   } finally { ui.close(); }
+});
+
+// 571: what draws a PDF is a file of its own, fetched once the browser is idle.
+test('what draws a PDF is fetched with the tabs that can send one, not with the catalogue', async () => {
+  let idle = [];
+  dom.window.requestIdleCallback = fn => idle.push(fn);
+  dom.window.cancelIdleCallback = id => { idle[id - 1] = () => undefined; };
+  const run = () => { idle.forEach(fn => fn()); idle = []; };
+  try {
+    for (const view of [undefined, 'consignment']) {
+      const ui = await mount({ view });
+      try {
+        run();
+        assert.equal(globalThis.__SEND__.copyFiles, undefined, `${view ?? 'special'}: nothing here is sent`);
+        if (view) continue;
+        await ui.tab('Sales'); await ui.tab('Catalog'); run();
+        assert.equal(globalThis.__SEND__.copyFiles, undefined, 'left again before the browser was idle');
+        await ui.tab('Rentals'); run();
+        assert.equal(globalThis.__SEND__.copyFiles, 1);
+      } finally { ui.close(); }
+    }
+  } finally { delete dom.window.requestIdleCallback; delete dom.window.cancelIdleCallback; }
 });
 
 test('WhatsApp: a blocked window is said, and nothing claims it was sent', async () => {

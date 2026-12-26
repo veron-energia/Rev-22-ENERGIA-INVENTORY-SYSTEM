@@ -209,10 +209,12 @@ export const supabase: any = {
   rpc(name: string, args: any) {
     (window as any).__calls.push({ name, args });
     const no = refused(name, args);
+    // Without 571 here: the customer picker reads the table.
+    const absent = name === 'customer_picker' ? { code: 'PGRST202', message: `unknown rpc ${name}` } : null;
     const data = no ? null : rpcData(name, args);
     const q: any = new Proxy({}, {
       get(_, key) {
-        if (key === 'then') return (ok: any, bad: any) => Promise.resolve({ data, error: no ? NO_ACCESS : null }).then(ok, bad);
+        if (key === 'then') return (ok: any, bad: any) => Promise.resolve({ data: absent ? null : data, error: absent ?? (no ? NO_ACCESS : null) }).then(ok, bad);
         return () => q;
       },
     });

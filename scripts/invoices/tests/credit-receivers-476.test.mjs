@@ -104,8 +104,10 @@ test('the invoice page reads who receives the credit, for this invoice and its c
   assert.match(page, /import \{ creditReceiverNotes, type CreditReceivers \} from '\.\.\/lib\/invoices\/creditReceivers\.mjs';/);
   assert.match(page, /setPayReceivers\(prev => \(prev\?\.invoice_id === inv\.id && prev\?\.customer_id === inv\.customer_id \? prev : null\)\)/,
     'an answer for this invoice\'s earlier customer is dropped at once, as the wallet is');
-  assert.match(page, /if \(inv\.customer_id && !\['paid', 'cancelled', 'refunded', 'completed_foc'\]\.includes\(inv\.status\)\) \{\s*supabase\.rpc\('invoice_credit_receivers', \{ p_invoice_id: inv\.id \}\)[\s\S]{0,80}if \(!superseded\(\)\) setPayReceivers\(error \? null : /,
-    'a slow answer for the invoice opened before is ignored, and an error (before 476) shows nothing');
+  assert.match(read('src/lib/invoices/openInvoice.ts'), /return inv\.customer_id && !\['paid', 'cancelled', 'refunded', 'completed_foc'\]\.includes\(String\(inv\.status\)\)\s*\? supabase\.rpc\('invoice_credit_receivers', of\) : nothing;/,
+    'only while Record Payment can show');
+  assert.match(page, /if \(!superseded\(\)\) show\(data, error\);[\s\S]*beside\(rest\.credit_receivers, setPayReceivers\);/,
+    'a slow answer for the invoice opened before is ignored, and an error (before 476) comes without rows and shows nothing');
 });
 
 test('Record Payment shows each note under the Wallet Credit note', () => {

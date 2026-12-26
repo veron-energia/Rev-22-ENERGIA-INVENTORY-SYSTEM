@@ -29,7 +29,9 @@ const mock = `export const supabase={from(table){
    return Promise.resolve({data:one?(rows[0]||null):rows.slice(start,end+1),error:null}).then(ok,bad);};
   return(...args)=>{if(key==='eq'||key==='is')rows=rows.filter(r=>r[args[0]]===args[1]);if(key==='in')rows=rows.filter(r=>args[1].includes(r[args[0]]));if(key==='range'){start=args[0];end=args[1];window.__ranges.push([table,start,end]);}if(key==='order')orders.push([args[0],args[1]||{}]);if(key==='single'||key==='maybeSingle')one=true;return q;};
  }});return q;
-},rpc(name,args){window.__calls.push({name,args});let data=[];
+},rpc(name,args){window.__calls.push({name,args});let data=[],error=null;
+ // As the database answers without 571: the customer box then reads the customers itself.
+ if(name==='customer_picker'){data=null;error={code:'PGRST202',message:'no such function'};}
  // The list is one page from the server (invoice_list_page): its filters, search, sort and paging run in the
  // database (324; undated invoices out of any date range, 329; the search reads the day the list shows, 416),
  // and scripts/invoice-pagination/tests/*.sql check them there. This stands in for it over the fixture rows.
@@ -66,7 +68,7 @@ const mock = `export const supabase={from(table){
   window.__tables.invoices.push({...window.__tables.invoices[0],...args.p_header,id:'new',invoice_no:'DATE-new',status:'unpaid',paid_amount:0});
   window.__tables.invoice_items.push({...window.__tables.invoice_items[0],id:'line-new',invoice_id:'new'});data='new';
  }
- const q=new Proxy({}, {get(_,key){if(key==='then')return(ok,bad)=>Promise.resolve({data,error:null}).then(ok,bad);return()=>q;}});return q;
+ const q=new Proxy({}, {get(_,key){if(key==='then')return(ok,bad)=>Promise.resolve({data,error}).then(ok,bad);return()=>q;}});return q;
 }};`;
 const built = await build({ stdin: { contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {BrowserRouter} from 'react-router-dom';import InvoicesPage from './src/pages/InvoicesPage';import {composeDocumentMessage} from './src/lib/sendDoc';window.__compose=composeDocumentMessage;createRoot(document.getElementById('root')).render(<BrowserRouter><InvoicesPage/></BrowserRouter>);`, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, define: { 'import.meta.env': '{}' }, format: 'iife', write: false,
  plugins: [{ name: 'fixture', setup(b) {

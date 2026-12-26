@@ -48,7 +48,7 @@ const built = await build({
   loader: { '.css': 'empty' }, logLevel: 'silent',
   define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{}' },
   plugins: [{ name: 'stubs', setup(b) {
-    b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: REPO + 'scripts/therapy/preview/supabase-stub.ts' }));
+    b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: REPO + 'scripts/therapy/preview/supabase-stub.ts' }));
     b.onResolve({ filter: /(^|\/)context\/AuthContext$/ }, () => ({ path: REPO + 'scripts/therapy/preview/auth-stub.tsx' }));
   } }],
 });

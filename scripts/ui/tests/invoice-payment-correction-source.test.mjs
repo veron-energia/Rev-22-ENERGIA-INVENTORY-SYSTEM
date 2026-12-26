@@ -19,7 +19,8 @@ const form = page.slice(page.indexOf('Referrer / affiliate'), page.indexOf('quic
 
 test('the affiliate on a correction is found by search, not scrolled to', () => {
   assert.match(form, /<SearchSelect[\s\S]*?placeholder="[^"]*search[^"]*"[\s\S]*?setAffTouched\(true\)/i, 'SearchSelect marks the affiliate as touched');
-  assert.match(form, /search: `\$\{a\.full_name\} \$\{a\.phone \?\? ''\} \$\{a\.email \?\? ''\}`/, 'findable by name, phone and email');
+  assert.match(form, /options=\{affiliateChoices\}/);
+  assert.match(page, /const affiliateChoices = [\s\S]{0,600}?search: `\$\{a\.full_name\} \$\{a\.phone \?\? ''\} \$\{a\.email \?\? ''\}`/, 'findable by name, phone and email');
   assert.doesNotMatch(form, /<select value=\{cAffiliate\}/, 'the plain dropdown is gone');
 });
 

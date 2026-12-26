@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { CustomerSearchSelect } from './SearchSelect';
-import { QuickCustomerModal } from './customers/QuickCustomerModal';
+import { QuickCustomerModal } from './customers/QuickCustomerOnDemand';
 import { useAuth } from '../context/AuthContext';
 import { canAddCustomer } from '../lib/invoices/business';
 import { heldSplitRequest, holdSplitRequest, outcomeUnknown, releaseSplitRequest, splitRequestKey, splitRequestUsed } from '../lib/catalogue/pageRules.mjs';
@@ -172,7 +172,12 @@ export function CreditPackageSplitPanel(props: Props) {
   };
 
   const addRow = () => setRows(rs => [...rs, { customer_id: '', payment: '', vouchers: '0' }]);
-  const removeRow = (i: number) => setRows(rs => rs.length > 2 ? rs.filter((_, k) => k !== i) : rs);
+  const removeRow = (i: number) => {
+    if (rows.length <= 2) return;
+    setRows(rs => rs.filter((_, k) => k !== i));
+    // The customer form goes on with the row that opened it, and closes with that row.
+    setAddCustomerRow(r => (r === null || r < i ? r : r === i ? null : r - 1));
+  };
 
   const create = async () => {
     setErr(null);

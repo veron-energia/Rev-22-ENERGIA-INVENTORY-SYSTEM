@@ -7,7 +7,6 @@ import { canEditCustomers, CUSTOMER_EDIT_REFUSED } from '../../lib/customers/cus
 import { useAuth } from '../../context/AuthContext';
 import { useBackdropClose } from '../../hooks/useBackdropClose';
 import { okToDiscard, useChangedSinceOpened } from '../../hooks/useChangedSinceOpened';
-import './quick-customer.css';
 
 type Candidate = {
   id: string; full_name: string; phone_tail: string;

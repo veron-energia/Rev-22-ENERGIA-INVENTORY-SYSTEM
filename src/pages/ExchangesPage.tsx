@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { supabase, fetchCustomersByIds, mergeCustomers} from '../lib/supabase';
+import { appLists } from '../lib/appLists';
+import { allParts, once, readParts } from '../lib/partReads';
 import { singaporeToday } from '../lib/invoices/business';
 import { exchangePaymentMethods, bundleLineBlock, componentsExchanged, exchangePaymentProblem,
          exchangePaymentRowProblem, bundleQuoteFromRpc, affiliateHint, type BundleQuote,
@@ -23,6 +25,25 @@ import { SearchSelect } from '../components/SearchSelect';
 import '../components/invoices/invoice-controls.css';
 
 const money = (n: number) => `S$${Number(n).toFixed(2)}`;
+
+/** The list itself, in one request (571): the exchanges, their replacement
+ *  invoices, and the stores and customers they name. */
+function readExchanges() {
+  const exchanges = once(() => supabase.from('product_exchanges').select('*').order('created_at', { ascending: false }));
+  return allParts(readParts('exchanges_page', {}, {
+    exchanges,
+    invoices: () => supabase.from('invoices').select('id, invoice_no, exchange_id, instalment_method_id, instalment_months').eq('is_exchange', true),
+    stores: () => supabase.from('stores').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
+    // Exactly the customers these exchanges name, by id, which is correct at
+    // any table size and reaches historical records the live list excludes.
+    // Never the customers table: read whole, a thousand rows of every column,
+    // it could not even have guaranteed the names.
+    customers: async () => {
+      const ex = await exchanges();
+      return { data: await fetchCustomersByIds(((ex.data as any[]) ?? []).map(x => x.customer_id)) };
+    },
+  }, { named: false }));
+}
 
 const ExchangesPage: React.FC = () => {
   const { profile } = useAuth();
@@ -50,24 +71,23 @@ const ExchangesPage: React.FC = () => {
 
   const isStaff = profile?.role === 'staff';
 
+  const loads = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++loads.current;
     setLoading(true);
-    const [ex, exinv, pr, st, pm, spp, si, mine, myStoreList, promo] = await Promise.all([
-      supabase.from('product_exchanges').select('*').order('created_at', { ascending: false }),
-      supabase.from('invoices').select('id, invoice_no, exchange_id, instalment_method_id, instalment_months').eq('is_exchange', true),
-      supabase.from('products').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      supabase.from('stores').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      // The customers table is deliberately absent. It was read whole here, a
-      // thousand rows of every column on each page open, to supply names that
-      // the by-id lookup below already supplies — and that the thousand-row cap
-      // could not have guaranteed in any case.
-      supabase.from('payment_methods').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
-      supabase.from('store_product_prices').select('store_id,product_id,selling_price,is_active').eq('is_active', true),
-      supabase.from('store_inventory').select('store_id,product_id,current_qty'),
-      supabase.rpc('my_assigned_store_id'),
-      supabase.rpc('my_assigned_stores'),
-      supabase.from('promotions').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
+    // The list, and what New Exchange offers and prices by, side by side. Both
+    // are awaited: the rows are rendered once, with their names, and the form
+    // never has a part of its lists only.
+    const [
+      { exchanges: ex, invoices: exinv, stores: st, customers: named },
+      { products: pr, payment_methods: pm, store_prices_active: spp, store_inventory: si,
+        my_assigned_store_id: mine, my_assigned_stores: myStoreList, promotions: promo },
+    ] = await Promise.all([
+      readExchanges(),
+      allParts(appLists('products', 'payment_methods', 'store_prices_active', 'store_inventory',
+        'my_assigned_store_id', 'my_assigned_stores', 'promotions')),
     ]);
+    if (asked !== loads.current) return;   // an older load never takes the place of a newer one
     setExchanges((ex.data as ProductExchange[]) ?? []);
     const exMap: Record<string, string> = {};
     const idMap: Record<string, string> = {};
@@ -85,12 +105,7 @@ const ExchangesPage: React.FC = () => {
     setExchangeInstalments(instMap);
     setProducts((pr.data as Product[]) ?? []);
     setStores((st.data as Store[]) ?? []);
-    // Exactly the customers these exchanges name, by id, which is correct at
-    // any table size and reaches historical records the live list excludes.
-    // Awaited rather than left running: the rows are rendered once, with their
-    // names, instead of appearing as dashes that fill in a moment later.
-    const named = await fetchCustomersByIds(((ex.data as any[]) ?? []).map(x => x.customer_id));
-    setCustomers(cur => mergeCustomers(cur, named));
+    setCustomers(cur => mergeCustomers(cur, (named.data as any[]) ?? []));
     setMethods((pm.data as PaymentMethod[]) ?? []);
     setPrices((spp.data as any[]) ?? []);
     setStoreInv((si.data as any[]) ?? []);
@@ -275,10 +290,12 @@ const ExchangesPage: React.FC = () => {
     if (!q) return;
     const { data: inv } = await supabase.from('invoices').select('*').eq('invoice_no', q).maybeSingle();
     if (!inv) { setErr('No invoice found with that number.'); return; }
-    const { data: reasonData } = await supabase.rpc('exchange_ineligibility_reason', { p_invoice_id: (inv as Invoice).id });
+    const [{ data: reasonData }, { data: items }] = await Promise.all([
+      supabase.rpc('exchange_ineligibility_reason', { p_invoice_id: (inv as Invoice).id }),
+      supabase.from('invoice_items').select('*').eq('invoice_id', (inv as Invoice).id),
+    ]);
     const rd = (reasonData as string | null) ?? '';
     if (rd !== '') { setEligMsg(rd); }
-    const { data: items } = await supabase.from('invoice_items').select('*').eq('invoice_id', (inv as Invoice).id);
     // What each bundle line holds, so its items can be ticked under Items.
     const bundles = ((items as InvoiceItem[]) ?? []).filter(i => i.line_kind === 'promotion');
     const held = await Promise.all(bundles.map(b => supabase.rpc('bundle_line_components', { p_invoice_item_id: b.id })

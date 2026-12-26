@@ -107,7 +107,7 @@ const built = await build({
   loader: { '.css': 'empty' }, logLevel: 'silent',
   define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env': '{"VITE_SUPABASE_URL":"https://project.supabase.example"}' },
   plugins: [{ name: 'stubs', setup(b) {
-    b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
+    b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'supabase', namespace: 'stub' }));
     b.onResolve({ filter: /(^|\/)context\/AuthContext$/ }, () => ({ path: 'auth', namespace: 'stub' }));
     b.onResolve({ filter: /^xlsx$/ }, () => ({ path: 'xlsx', namespace: 'stub' }));
     // jsdom has no canvas: the QR library records what it was asked to draw.
@@ -323,7 +323,7 @@ function createBackend(fx, role) {
       await Promise.resolve();
       if (this.kind === 'rpc') {
         const fn = b.handlers[this.name] ?? rpcs[this.name];
-        if (!fn) return { data: null, error: { message: `unknown rpc ${this.name}` } };
+        if (!fn) return { data: null, error: { code: 'PGRST202', message: `unknown rpc ${this.name}` } };
         const out = fn(this.args);
         if (out && out.__error) return { data: null, error: { message: out.__error, code: out.__code ?? '' } };
         return { data: structuredClone(out), error: null };

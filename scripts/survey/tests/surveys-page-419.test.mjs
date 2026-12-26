@@ -74,7 +74,7 @@ await build({
       b.onResolve({ filter: /\/lib\/printDoc$/ }, () => ({ path: 'print', namespace: 's' }));
       b.onResolve({ filter: /\/context\/AuthContext$/ }, () => ({ path: 'auth', namespace: 's' }));
       b.onResolve({ filter: /\/types$/ }, () => ({ path: 'types', namespace: 's' }));
-      b.onResolve({ filter: /\/components\/ui$/ }, () => ({ path: 'ui', namespace: 's' }));
+      b.onResolve({ filter: /(\/components|\.)\/ui$/ }, () => ({ path: 'ui', namespace: 's' }));
       b.onResolve({ filter: /\/SurveyDetailModal$/ }, () => ({ path: 'detail', namespace: 's' }));
       b.onResolve({ filter: /\/(SourceOptionsModal|SurveyHoldsPanel)$/ }, () => ({ path: 'none', namespace: 's' }));
       b.onLoad({ filter: /.*/, namespace: 's' }, a => ({ contents: STUBS[a.path], loader: 'jsx' }));
@@ -100,7 +100,7 @@ const SOURCES = [
   { id: 'src-road', label: 'RoadShow', requires_details: true },
 ];
 
-function makeDb({ overviewFails = false } = {}) {
+function makeDb({ overviewFails = false, total = 2 } = {}) {
   const state = { calls: [], tables: [], inserts: [], overviewFails };
   const chain = table => {
     const c = {
@@ -118,7 +118,7 @@ function makeDb({ overviewFails = false } = {}) {
     rpc: async (name, args) => {
       state.calls.push({ name, args });
       if (name === 'customer_survey_overview') {
-        return state.overviewFails ? { data: null, error: { message: 'canceling statement due to statement timeout' } } : { data: ROWS, error: null };
+        return state.overviewFails ? { data: null, error: { message: 'canceling statement due to statement timeout' } } : { data: ROWS.map(r => ({ ...r, total_count: total })), error: null };
       }
       if (name === 'health_survey_holds_list') return { data: [], error: null };
       if (name === 'my_assigned_stores') return { data: [{ store_id: 'st-a', store_name: 'Store A' }, { store_id: 'st-b', store_name: 'Store B' }], error: null };
@@ -192,6 +192,25 @@ test('CUSTOMERS-6: a failed customer list says so and offers Retry, not "No cust
     await ui.click(ui.button('Retry'));
     assert.equal(ui.$('[data-cust-error]'), null);
     assert.match(ui.text(), /Alda Testone/);
+  } finally { ui.close(); }
+});
+
+test('571: another filter on page 3 asks once, for its first page; the filter already chosen asks nothing', async () => {
+  const db = makeDb({ total: 130 });
+  const ui = await mount('staff', db);
+  const asked = () => db.calls.filter(c => c.name === 'customer_survey_overview').map(c => [c.args.p_filter, c.args.p_offset]);
+  try {
+    // The search box's own 300 ms are over before a page is turned: it goes back to page 1 then.
+    await act(async () => { await new Promise(r => setTimeout(r, 320)); });
+    await ui.click(ui.button('Next'));
+    await ui.click(ui.button('Next'));
+    assert.match(ui.text(), /Page 3 of 3/);
+    assert.deepEqual(asked(), [['all', 0], ['all', 50], ['all', 100]]);
+    await ui.click(ui.button('All customers'));
+    assert.equal(asked().length, 3);
+    await ui.click(ui.button('With remarks'));
+    assert.deepEqual(asked().slice(3), [['with_remarks', 0]]);
+    assert.match(ui.text(), /Page 1 of 3/);
   } finally { ui.close(); }
 });
 

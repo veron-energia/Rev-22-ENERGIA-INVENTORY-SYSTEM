@@ -80,7 +80,9 @@ const mock = `export const supabase={ from(table) {
  window.__calls.push({name,args:JSON.parse(JSON.stringify(args??null))});
  const t=window.__tables, find=id=>t.invoices.find(i=>i.id===id);
  const fin=i=>i?{total:Number(i.total_amount),net_received:Number(i.paid_amount),outstanding:Math.max(0,i.total_amount-i.paid_amount),refund_due:0,refunded:0,status:i.status}:null;
- let data=[];
+ let data=[],error=null;
+ // As the database answers without 571: the customer box then reads the customers itself.
+ if(name==='customer_picker'){data=null;error={code:'PGRST202',message:'no such function'};}
  switch(name){
   case 'invoice_list_page': { const rows=t.invoices.map(i=>({...i,customer_name:t.customers.find(c=>c.id===i.customer_id)?.full_name??null}));
     data={rows,total:rows.length,pages:1,summary:{matching:rows.length,total_amount:0,outstanding:0,paid:0}}; break; }
@@ -98,7 +100,7 @@ const mock = `export const supabase={ from(table) {
   case 'invoice_event_guests': case 'legacy_qualification_diagnose': case 'my_assigned_store_id': data=null; break;
   case 'staff_may_correct_invoice': data=false; break;
  }
- const q=new Proxy({}, {get(_,key){if(key==='then')return (ok,bad)=>Promise.resolve({data,error:null}).then(ok,bad);return()=>q;}});return q;
+ const q=new Proxy({}, {get(_,key){if(key==='then')return (ok,bad)=>Promise.resolve({data,error}).then(ok,bad);return()=>q;}});return q;
  }};`;
 
 const result = await build({

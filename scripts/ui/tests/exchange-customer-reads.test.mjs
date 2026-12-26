@@ -36,11 +36,15 @@ test('names come from a lookup by id', () => {
 });
 
 test('the rows are named before they are shown, not a moment after', () => {
+  // Since 571 the customers are a part of the list's one read, readExchanges().
+  const list = page.match(/\nfunction readExchanges\(\) \{[\s\S]*?\n\}\n/)[0];
+  assert.match(list, /return allParts\([\s\S]*?customers: async \(\) => \{[\s\S]*?fetchCustomersByIds\(/,
+    'the by-id fetch must be one of the parts the list waits for');
   const load = page.match(/const load = useCallback\([\s\S]*?\n  \}, \[\]\);/)[0];
-  const fetched = load.indexOf('fetchCustomersByIds');
+  const fetched = load.search(/await Promise\.all\(\[\s*readExchanges\(\)/);
   const done = load.indexOf('setLoading(false)');
   assert.ok(fetched > 0 && fetched < done,
-    'the by-id fetch must be awaited inside load, before the page stops loading');
+    'the list must be awaited inside load, before the page stops loading');
   assert.doesNotMatch(load, /void \(async \(\) => \{[\s\S]*?fetchCustomersByIds/,
     'left running in the background, the rows render as dashes and fill in later');
 });

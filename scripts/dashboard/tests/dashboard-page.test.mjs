@@ -144,7 +144,8 @@ function createBackend(fx) {
       if (b.failures.has(this.name)) return { data: null, count: null, error: { message: b.failures.get(this.name) } };
       if (this.head && b.headFailures.has(this.name)) return { data: null, count: null, error: { message: b.headFailures.get(this.name) } };
       const src = this.kind === 'table' ? fx.tables[this.name] : fx.rpcs[this.name]?.(this.args ?? {});
-      if (src === undefined) return { data: null, error: { message: `unknown ${this.kind} ${this.name}` } };
+      // As PostgREST answers for a function that is not there: this fixture has none of 571's.
+      if (src === undefined) return { data: null, error: { code: this.kind === 'rpc' ? 'PGRST202' : 'PGRST205', message: `unknown ${this.kind} ${this.name}` } };
       if (!Array.isArray(src)) return { data: src, error: null };
       let rows = src.filter(r => this.filters.every(f => f(r)));
       if (this.head) return { data: null, count: rows.length, error: null };

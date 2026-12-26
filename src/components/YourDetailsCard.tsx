@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import PhoneInput from './PhoneInput';
+import PhoneInput from './PhoneInputOnDemand';
 import { usePortalRpc } from '../lib/affiliatePortal';
 import { detailsMessage, detailsStep, type DetailsChanges, type PortalDetails } from '../lib/affiliateDetails';
 import { supabase } from '../lib/supabase';

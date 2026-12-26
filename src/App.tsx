@@ -73,6 +73,51 @@ const ForgotPasswordPage = lazyPage(() => import('./pages/ForgotPasswordPage'));
 const ResetPasswordPage = lazyPage(() => import('./pages/ResetPasswordPage'));
 const AcceptInvitationPage = lazyPage(() => import('./pages/AcceptInvitationPage'));
 
+/**
+ * The page each address opens, for the head start below. The routes further
+ * down decide; the test in scripts/ui/tests/start-of-the-app-571.test.mjs
+ * keeps the two the same.
+ */
+const PAGE_AT: Record<string, { preload: () => void }> = {
+  '/': DashboardPage, '/login': LoginPage, '/forgot-password': ForgotPasswordPage, '/reset-password': ResetPasswordPage,
+  '/accept-invitation': AcceptInvitationPage,
+  '/products': ProductsPage, '/warehouses': WarehousesPage, '/stores': StoresPage,
+  '/warehouse-inventory': WarehouseInventoryPage, '/store-inventory': StoreInventoryPage, '/transfers': TransfersPage,
+  '/stock-movements': StockMovementsPage, '/customers': CustomersPage, '/price-list': PriceListPage,
+  '/invoices': InvoicesPage, '/commissions': CommissionsPage, '/vouchers': VouchersPage, '/classes': ClassPage,
+  '/promotions': PromotionsPage, '/special': SpecialPage, '/consignment': ConsignmentPage, '/events': EventsPage,
+  '/exchanges': ExchangesPage, '/therapy': TherapyPage, '/therapy-services': TherapyServicesPage, '/surveys': SurveysPage,
+  '/tiktok-import': TikTokImportPage, '/affiliates': AffiliatesPage, '/approvals': ApprovalsPage,
+  '/adjustments': AdjustmentsPage, '/audit-log': AuditLogPage, '/reports': ReportsPage,
+  '/payment-methods': PaymentMethodsPage, '/users': UsersPage,
+  '/affiliate/join': AffiliateJoinPage, '/affiliate/login': AffiliateLoginPage, '/affiliate/verify': AffiliateVerifyPage,
+  '/affiliate/forgot-password': AffiliateForgotPasswordPage, '/affiliate/reset-password': AffiliateResetPasswordPage,
+  '/affiliate/rules': AffiliateRulesPage, '/affiliate/dashboard': AffiliateDashboardPage,
+  '/affiliate/network': AffiliateNetworkPage, '/affiliate/earnings': AffiliateEarningsPage,
+  '/affiliate/leaderboard': AffiliateLeaderboardPage, '/affiliate/payouts': AffiliatePayoutsPage,
+  '/affiliate/referral': AffiliateReferralPage, '/affiliate/account': AffiliateAccountPage,
+};
+/** The addresses that need nobody signed in; every other one goes to a login page first. */
+const PUBLIC = ['/login', '/forgot-password', '/reset-password', '/accept-invitation', '/affiliate/join', '/affiliate/login',
+  '/affiliate/verify', '/affiliate/forgot-password', '/affiliate/reset-password', '/affiliate/rules'];
+
+/**
+ * A head start (571): the file of the page this address opens is fetched while
+ * the account is still being read, not after it. `signedIn` is what the browser
+ * holds, a hint only: the guards decide what is shown, and a page guessed
+ * wrongly here is fetched when it is drawn, as before.
+ */
+export function preloadPage(pathname: string, signedIn: boolean): void {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  if (/^\/survey\/[^/]+$/.test(path)) return PublicSurveyPage.preload();
+  if (/^\/r\/[^/]+$/.test(path)) return ReferralSignupPage.preload();
+  if (path === '/login' && signedIn) return DashboardPage.preload();
+  if (!signedIn && !PUBLIC.includes(path) && PAGE_AT[path]) {
+    return (path.startsWith('/affiliate/') ? AffiliateLoginPage : LoginPage).preload();
+  }
+  (PAGE_AT[path] ?? NotFoundPage).preload();
+}
+
 // The guards (Protected, AffiliateProtected) and the loader live in
 // components/RouteGuards.tsx, so they can be tested on their own.
 

@@ -61,7 +61,7 @@ const built = await build({
   plugins: [{
     name: 'stub-supabase',
     setup(b) {
-      b.onResolve({ filter: /(^|\/)lib\/supabase$/ }, () => ({ path: 'supabase-stub', namespace: 'stub' }));
+      b.onResolve({ filter: /(^|\/)supabase$/ }, () => ({ path: 'supabase-stub', namespace: 'stub' }));
       b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
         contents: `export const supabase = new Proxy({}, { get() { throw new Error('SearchSelect queried the server'); } });`,
         loader: 'js',

@@ -25,7 +25,7 @@ const AffiliateLoginPage: React.FC = () => {
 
   const submit = async () => {
     setBusy(true); setErr(null); setNotConfirmed(false); setResendMsg(null);
-    const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (error) {
       // 437: a sign-up from before 20 Oct 2026 that never opened its email
       // link cannot sign in until it is switched on (the one-off repair), or
@@ -39,16 +39,13 @@ const AffiliateLoginPage: React.FC = () => {
         : error.message);
       setBusy(false); return;
     }
-    // Route by actor: affiliate → portal; staff → staff app.
-    const uid = data.user?.id;
-    const { data: acct } = await supabase.from('affiliate_accounts').select('id').eq('auth_user_id', uid).maybeSingle();
-    if (acct) { nav('/affiliate/dashboard', { replace: true }); return; }
-    const { data: prof } = await supabase.from('profiles').select('id').eq('id', uid).maybeSingle();
-    if (prof) { nav('/', { replace: true }); return; }
-    // Signed in but no affiliate account yet (437: someone stuck after signing
-    // up): the verify page finishes the sign-up with the details they gave,
-    // like a new sign-up, and goes on to the dashboard.
-    nav('/affiliate/verify', { replace: true });
+    // Signing in has started the one read of the account (AuthContext), and the
+    // portal's guard goes by it: an affiliate stays in the portal, staff go on
+    // to the staff app, and a login with no affiliate account yet (437: someone
+    // stuck after signing up) to the verify page, which finishes the sign-up
+    // with the details they gave. This page read both tables again to say the
+    // same, and took a read that failed for "no account" (571).
+    nav('/affiliate/dashboard', { replace: true });
   };
 
   const resend = async () => {

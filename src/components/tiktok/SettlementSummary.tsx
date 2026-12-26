@@ -266,7 +266,9 @@ export const SettlementSummary: React.FC<{
   reloadKey?: number;
   /** Where left-out lines can be included, when this page lists them itself. */
   leftOutPointer?: React.ReactNode;
-}> = ({ storeId, year, month, onChangeMonth, showPicker = true, reloadKey = 0, leftOutPointer }) => {
+  /** On a page that shows other figures beside these: reads all of them again, these through `reloadKey`. */
+  onRefresh?: () => void;
+}> = ({ storeId, year, month, onChangeMonth, showPicker = true, reloadKey = 0, leftOutPointer, onRefresh }) => {
   const { totals, error, loading, reload } = useSettlementTotals(year, month, storeId, reloadKey);
   const isOpenPeriod = useMemo(() => {
     const now = currentSgtMonth();
@@ -279,7 +281,7 @@ export const SettlementSummary: React.FC<{
     <div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         {showPicker && <MonthPicker year={year} month={month} onChange={onChangeMonth} />}
-        <button className="btn btn-secondary btn-sm" onClick={() => void reload()} disabled={loading}>
+        <button className="btn btn-secondary btn-sm" onClick={onRefresh ?? (() => void reload())} disabled={loading}>
           <RefreshCw size={13} /> {loading ? 'Loading…' : 'Refresh'}
         </button>
       </div>

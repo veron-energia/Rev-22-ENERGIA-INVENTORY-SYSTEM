@@ -303,10 +303,16 @@ test('502: the invoice shows no same-day reward; what only shares the word stays
   assert.doesNotMatch(page, /[Qq]ualif/, 'nor the same-day qualification');
   // The open invoice still reads the rest, each into its own name; since 13
   // Nov 2026 its refunds too, for the credit that went back to the wallet.
-  const reads = [...between('const [items, pays, svc, financial, evt, refunds] = await Promise.all([', ']);')
-    .matchAll(/supabase\.(?:from|rpc)\('(\w+)'/g)].map(m => m[1]);
-  assert.deepEqual(reads, ['invoice_items', 'invoice_payments', 'invoice_service_staff', 'invoice_financial_position', 'invoice_event_guests', 'invoice_refunds'],
-    'six reads for six names, in the same order');
+  // (571: named in openInvoice.ts, and shown by the page from those names.)
+  const reads = readFileSync('src/lib/invoices/openInvoice.ts', 'utf8');
+  for (const [part, asked, shown] of [
+    ['items', "from('invoice_items')", 'setDetailItems(view.items.data'], ['payments', "from('invoice_payments')", 'setDetailPayments(view.payments.data'],
+    ['service_staff', "from('invoice_service_staff')", 'setDetailServiceStaff(((view.service_staff.data'], ['financial', "rpc('invoice_financial_position'", 'setDetailFinancial(financial)'],
+    ['event_guests', "rpc('invoice_event_guests'", 'setDetailEvent(view.event_guests.data'], ['refunds', "from('invoice_refunds')", 'setDetailRefunds(view.refunds.error'],
+  ]) {
+    assert.ok(reads.includes(asked), `${part}: ${asked}`);
+    assert.ok(page.includes(shown), `${part}: ${shown}`);
+  }
   // The printed copy goes from the credit balance to who authorised it, as before.
   assert.match(page, /\$\{creditBlock\}\n\s*\$\{authorisedBlock\}/);
   assert.doesNotMatch(readFileSync('src/lib/printDoc.ts', 'utf8'), /\.(ther|entb|bentbl)\b/, 'and the print block\'s styles are gone with it');

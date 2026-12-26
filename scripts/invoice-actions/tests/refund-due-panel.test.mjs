@@ -291,8 +291,8 @@ check('the footer offers it only to an Owner or Manager, on a cancelled or refun
   && page.includes("setFinanceRequest({ mode: 'refund_due' })") && page.includes('{recordRefundDueButton}{refundCancelButton}'));
 check('the dead refund / cancel chooser is gone', !page.includes('InvoiceRefundCancelChooser') && !page.includes('chooserOpen'));
 check('and not on a cancelled invoice whose customer had part of it: the page reads the cancellation\'s plan first',
-  page.includes("supabase.rpc('invoice_action_plan', { p_invoice_id: inv.id, p_action: 'cancel', p_lines: [] })")
-  && page.includes('setDetailUsedValue(error ? [] : usedValueCodes(data as any))')
+  readFileSync('src/lib/invoices/openInvoice.ts', 'utf8').includes("supabase.rpc('invoice_action_plan', { p_invoice_id: id, p_action: 'cancel', p_lines: [] })")
+  && page.includes('settle(() => readCancelPlan(inv.id))') && page.includes('setDetailUsedValue(error ? [] : usedValueCodes(plan))')
   && page.includes("&& (String(detail.status) === 'refunded' || (detailUsedValue !== null && detailUsedValue.length === 0))")
   && page.includes('usedValue={detailUsedValue}'));
 

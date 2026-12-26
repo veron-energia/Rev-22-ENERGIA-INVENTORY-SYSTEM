@@ -85,6 +85,8 @@ export const supabase = {
     if (name === 'special_product_availability') return { data: args.p_special_product_id === 'sp-2' ? [] : [
       { location_type: 'warehouse', warehouse_id: 'wh-1', warehouse_name: 'Fixture Central Warehouse', on_hand: 4, reserved: 0, available: 4 },
       { location_type: 'store', warehouse_id: 'st-b', warehouse_name: 'Fixture Roadshow & Van Store', on_hand: 2, reserved: 1, available: 1 }], error: null };
+    // No combined reads (571) in this database: the page makes its own.
+    if (name === 'special_page' || name === 'app_lists') return { data: null, error: { code: 'PGRST202', message: 'no function ' + name } };
     return { data: [], error: null };
   },
   storage: { from: () => ({}) },

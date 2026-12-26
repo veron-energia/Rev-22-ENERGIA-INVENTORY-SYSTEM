@@ -1,11 +1,12 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import { allParts, readParts, type OwnRead } from '../lib/partReads';
 import { SettlementSummary, currentSgtMonth } from '../components/tiktok/SettlementSummary';
 import { periodLabel, settlementPeriod, toIsoDate } from '../lib/tiktok/settlementPeriod.mjs';
 import { useAuth } from '../context/AuthContext';
 import {
   Invoice, Store, Product, Commission, Customer,
-  WarehouseInventory, StoreInventory, Warehouse, isManagerOrAbove,
+  WarehouseInventory, StoreInventory, isManagerOrAbove,
 } from '../types';
 import { NoAccess } from '../components/ui';
 import { RefreshCw, BarChart3, TrendingUp, Package, Star, Users, Download, Ticket, Package2, KeyRound, UserCircle, Award, CreditCard, Sparkles, Gift, PartyPopper } from 'lucide-react';
@@ -68,11 +69,22 @@ async function fetchReportRows(build: () => any, orderBy = ['id']): Promise<any[
 
 type SalesEvent = { invoice_id: string; event_id: string; sales_date: string; amount: number; event_kind: string };
 
+// The invoice records: what the headline, its cards and every sales report are
+// built from, in one answer (571; Reports opened with 31 requests or more).
+const everyRow = (build: () => any, orderBy?: string[]): OwnRead => async () => ({ data: await fetchReportRows(build, orderBy) });
+const readCore = () => allParts(readParts('report_core', {}, {
+  invoices: everyRow(() => supabase.from('invoices').select('*').is('deleted_at', null)),
+  stores: everyRow(() => supabase.from('stores').select('*')),
+  items: everyRow(() => supabase.from('invoice_items').select('id,product_id,special_product_id,quantity,line_total,line_discount,invoice_id,line_kind,voucher_id,promotion_id,topup_amount,line_voucher_id')),
+  refunds: everyRow(() => supabase.from('invoice_refunds').select('id,invoice_id,request_id,amount,credit_returned,outcome')),
+  ledger: everyRow(() => supabase.rpc('invoice_sales_ledger'), ['sales_date', 'event_id']),
+}, { named: false }));
+
 // Only the customers the reports name (the buyers on the invoices and the
 // referrers and buyers on the commissions), and only the columns they show
 // (427, REPORTS-9: every customer, every column, about 7 MB, was read each
 // time Reports opened). 200 ids a request, five requests at a time; a failed
-// request fails the whole load, so a partial list never passes for a full one.
+// request fails the whole report, so a partial list never passes for a full one.
 // A customer the table no longer returns has been deleted ('Deleted customer').
 const REPORT_CUSTOMER_COLUMNS = 'id,full_name,phone,date_of_birth,gender,gender_other,occupation';
 async function fetchReportCustomers(ids: (string | null | undefined)[]): Promise<any[]> {
@@ -133,24 +145,36 @@ function buildLineSales(items: any[], events: SalesEvent[], refunds: any[]) {
   return { byLine, unallocated };
 }
 
+/** How old the invoice records on screen may be for a list to be read beside them. */
+const ONE_MOMENT = 60_000;
+/** The moment that all on the screen was read: `holds()` says whether more may still be read for it. */
+type Moment = { key: number; holds: () => boolean };
 type ReportLoad<T> = { data: T; loading: boolean; error: string };
 const NO_ROWS: any[] = [];
+const NO_LISTS: any[][] = [NO_ROWS, NO_ROWS, NO_ROWS];
 
 // A report loaded on its own, apart from the invoice records: its failure shows
 // where it is used — never as an empty table, and never blanking the reports
-// that do not use it. `key` names what was asked for (period, month, Refresh
-// count); until the answer for the current key arrives the report counts as
-// loading, so a table never says "nothing" while its data is on the way.
-// Nothing is fetched while `enabled` is false (a tab that is not open).
-function useReportLoad<T>(enabled: boolean, key: string, load: () => Promise<T>, empty: T): ReportLoad<T> {
+// that do not use it. `what` names what is asked for (period, month) within the
+// moment on screen; until its answer arrives the report counts as loading, so a
+// table never says "nothing" while its data is on the way.
+// Nothing is fetched while `enabled` is false (a tab that is not open); what is
+// on its way when its tab closes is kept, not asked for again when it reopens.
+function useReportLoad<T>(moment: Moment, enabled: boolean, what: string, load: () => Promise<T>, empty: T): ReportLoad<T> {
+  const key = `${moment.key}|${what}`;
   const [state, setState] = useState<{ key: string | null; data: T; error: string }>({ key: null, data: empty, error: '' });
   const loadedKey = state.key;
+  const onItsWay = useRef<string | null>(null);
   useEffect(() => {
-    if (!enabled || loadedKey === key) return;
-    let cancelled = false;
-    load().then(data => { if (!cancelled) setState({ key, data, error: '' }); },
-      (error: any) => { if (!cancelled) setState({ key, data: empty, error: error?.message || 'Unable to load this report.' }); });
-    return () => { cancelled = true; };
+    if (!enabled) return;
+    if (loadedKey === key) { onItsWay.current = null; return; }   // what is on screen is wanted again
+    if (onItsWay.current === key || !moment.holds()) return;
+    onItsWay.current = key;
+    const show = (data: T, error = '') => {
+      if (onItsWay.current !== key) return;   // something newer has been asked for
+      onItsWay.current = null; setState({ key, data, error });
+    };
+    load().then(data => show(data), (error: any) => show(empty, error?.message || 'Unable to load this report.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, key]);
   const current = state.key === key;
@@ -198,196 +222,189 @@ const ReportsPage: React.FC = () => {
   const [dFrom, setDFrom] = useState('');
   const [dTo, setDTo] = useState('');
   const [loading, setLoading] = useState(true);
-  // Bumped by Refresh, so every separately loaded report is fetched again too.
-  const [refreshKey, setRefreshKey] = useState(0);
 
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [commissions, setCommissions] = useState<Commission[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [whInv, setWhInv] = useState<WarehouseInventory[]>([]);
-  const [stInv, setStInv] = useState<StoreInventory[]>([]);
   const [items, setItems] = useState<any[]>([]);
-  const [vouchers, setVouchers] = useState<any[]>([]);
-  const [promotions, setPromotions] = useState<any[]>([]);
-  const [specialSales, setSpecialSales] = useState<any[]>([]);
-  const [rentals, setRentals] = useState<any[]>([]);
-  const [specialProducts, setSpecialProducts] = useState<any[]>([]);
-  const [profiles, setProfiles] = useState<any[]>([]);
-  // Sales by Service Staff, computed on the server (358) so it reconciles to
-  // revenue to the cent and credits invoices with no "Served by" to their creator.
-  const [staffSales, setStaffSales] = useState<any>(null);
-  const [staffLoading, setStaffLoading] = useState(false);
-  const [repPricing, setRepPricing] = useState<any[]>([]);
-  const [repDiscounts, setRepDiscounts] = useState<any[]>([]);
-  const [repFoc, setRepFoc] = useState<any[]>([]);
   // The payment report is on the SETTLED-date basis only; the order-created
   // basis was removed in migration 210 because a period struck on it can never
   // tie to what TikTok actually paid.
   const [ttMonth, setTtMonth] = useState(() => currentSgtMonth());
-  const [salesRecon, setSalesRecon] = useState<any[]>([]);
-  const [focSummary, setFocSummary] = useState<any>(null);
 
   const [salesError, setSalesError] = useState('');
   // Whether the invoice records have loaded at least once, so the headline and
   // cards never show S$0.00 before there is anything to count.
   const [coreLoaded, setCoreLoaded] = useState(false);
-  const [periodError, setPeriodError] = useState('');
-  const [periodLoading, setPeriodLoading] = useState(true);
   const [salesEvents, setSalesEvents] = useState<SalesEvent[]>([]);
   const [refunds, setRefunds] = useState<any[]>([]);
+  // Everything on the screen is of one moment: Earned goes with Paid Out, the
+  // stock with its products, the cards with the table under them. What a tab or a
+  // new period still needs is read beside the records on screen while these are at
+  // most a minute old. After that it is a Refresh: the records and what the tab
+  // shows are read together, and the other tabs' lists again when they open.
+  const [moment, setMoment] = useState({ key: 0, at: 0 });
+  const latest = useRef(moment);
+  const tooOld = useRef(false);
   // The invoice records every sales report is built from: all or nothing, so a
   // partial set can never pass for a complete total.
   const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [inv, st, pr, co, wh, wi, si, it, vc, pm, ss, re, sp, prof, rf, events] = await Promise.all([
-        fetchReportRows(() => supabase.from('invoices').select('*').is('deleted_at', null)),
-        fetchReportRows(() => supabase.from('stores').select('*')),
-        fetchReportRows(() => supabase.from('products').select('*')),
-        fetchReportRows(() => supabase.from('commissions').select('*')),
-        fetchReportRows(() => supabase.from('warehouses').select('*')),
-        fetchReportRows(() => supabase.from('warehouse_inventory').select('*')),
-        fetchReportRows(() => supabase.from('store_inventory').select('*')),
-        fetchReportRows(() => supabase.from('invoice_items').select('id,product_id,special_product_id,quantity,line_total,line_discount,invoice_id,line_kind,voucher_id,promotion_id,topup_amount,line_voucher_id')),
-        fetchReportRows(() => supabase.from('vouchers').select('*')),
-        fetchReportRows(() => supabase.from('promotions').select('*')),
-        fetchReportRows(() => supabase.from('special_sales').select('*')),
-        fetchReportRows(() => supabase.from('rentals').select('*')),
-        fetchReportRows(() => supabase.from('special_products').select('*')),
-        fetchReportRows(() => supabase.from('profiles').select('id,full_name,role')),
-        fetchReportRows(() => supabase.from('invoice_refunds').select('id,invoice_id,request_id,amount,credit_returned,outcome')),
-        fetchReportRows(() => supabase.rpc('invoice_sales_ledger'), ['sales_date', 'event_id']),
-      ]);
-      const cu = await fetchReportCustomers([
-        ...inv.map((i: any) => i.customer_id),
-        ...co.map((c: any) => c.referrer_customer_id), ...co.map((c: any) => c.buyer_customer_id),
-      ]);
-      setInvoices(inv as Invoice[]); setStores(st as Store[]); setProducts(pr as Product[]);
-      setCommissions(co as Commission[]); setCustomers(cu as Customer[]); setWarehouses(wh as Warehouse[]);
-      setWhInv(wi as WarehouseInventory[]); setStInv(si as StoreInventory[]); setItems(it);
-      setVouchers(vc); setPromotions(pm); setSpecialSales(ss); setRentals(re);
-      setSpecialProducts(sp); setProfiles(prof); setRefunds(rf); setSalesEvents(events as SalesEvent[]);
+    const mine = latest.current = { key: latest.current.key + 1, at: Date.now() };
+    tooOld.current = false;
+    setMoment(mine); setLoading(true);
+    const core = await readCore();
+    if (mine !== latest.current) return;   // they have been asked for again meanwhile
+    const failed = Object.values(core).find(part => part.error);
+    if (failed) setSalesError(failed.error.message || 'Unable to load all report records.');
+    else {
+      setInvoices(core.invoices.data as Invoice[]); setStores(core.stores.data as Store[]); setItems(core.items.data);
+      setRefunds(core.refunds.data); setSalesEvents(core.ledger.data as SalesEvent[]);
       setSalesError(''); setCoreLoaded(true);
-    } catch (error: any) {
-      setSalesError(error.message || 'Unable to load all report records.');
-    } finally { setLoading(false); }
+    }
+    setLoading(false);
   }, []);
-  useEffect(() => { load(); }, [load]);
-  const refresh = () => { load(); setRefreshKey(k => k + 1); };
+  useEffect(() => { if (hasAccess) void load(); }, [hasAccess, load]);
+  const refresh = () => void load();
+  const isOld = () => Date.now() - latest.current.at > ONE_MOMENT;
+  // Asked when a tab is opened or a period is chosen. What that needs later on, the
+  // names once the records that name them are in, goes with it however slow they are.
+  useEffect(() => { tooOld.current = isOld(); }, [tab, dFrom, dTo]);
+  const now: Moment = { key: moment.key, holds: () => {
+    if (tooOld.current) refresh();
+    return moment === latest.current;   // or all of it is being read again
+  } };
+  // The month's cards on the TikTok tab are read by themselves, whenever they come
+  // on screen and for another month: for these two the question is asked at the press.
+  // Records that could not be read are asked for again with the next report chosen.
+  const openTab = (next: Tab) => { if (next !== tab && ((salesError && !loading) || (next === 'r_tiktok' && isOld()))) refresh(); setTab(next); };
+  const openMonth = (year: number, month: number) => { if (isOld()) refresh(); setTtMonth({ year, month }); };
+
+  // Everything else a tab shows is read when it opens (571: all of it was read
+  // with the page, for one tab of 22) and kept until the next moment or, where
+  // the report follows the Period, until another one is chosen.
+  const on = (...tabs: Tab[]) => hasAccess && tabs.includes(tab);
+  const dates = `${dFrom}|${dTo}`;
+  const list = (table: string, columns = '*') => fetchReportRows(() => supabase.from(table).select(columns));
+  const productsLoad = useReportLoad<Product[]>(now, on('top_products', 'stock'), '', () => list('products'), NO_ROWS);
+  const profilesLoad = useReportLoad(now, on('sales_creator'), '', () => list('profiles', 'id,full_name,role'), NO_ROWS);
+  const vouchersLoad = useReportLoad(now, on('vouchers'), '', () => list('vouchers'), NO_ROWS);
+  const promotionsLoad = useReportLoad(now, on('promotions'), '', () => list('promotions'), NO_ROWS);
+  const specialsLoad = useReportLoad(now, on('specials'), '', () =>
+    Promise.all([list('special_products'), list('special_sales'), list('rentals')]), NO_LISTS);
+  const shelvesLoad = useReportLoad(now, on('stock'), '', () =>
+    Promise.all([list('warehouses'), list('warehouse_inventory'), list('store_inventory')]), NO_LISTS);
+  const commissionsLoad = useReportLoad<Commission[]>(now, on('sales_affiliate', 'commission'), '', () => list('commissions'), NO_ROWS);
+  const products = productsLoad.data, profiles = profilesLoad.data, vouchers = vouchersLoad.data, promotions = promotionsLoad.data;
+  const [specialProducts, specialSales, rentals] = specialsLoad.data;
+  const [warehouses, whInv, stInv] = shelvesLoad.data;
+  const commissions = commissionsLoad.data;
+  // The people a tab names, once the records that name them are in.
+  const coreReady = coreLoaded && !salesError;
+  const namesKnown = coreReady && !loading;
+  const buyersLoad = useReportLoad<Customer[]>(now, on('customers') && namesKnown, '', () =>
+    fetchReportCustomers(invoices.map(i => i.customer_id)), NO_ROWS);
+  const referrersLoad = useReportLoad<Customer[]>(now, on('sales_affiliate', 'commission') && namesKnown && !commissionsLoad.loading && !commissionsLoad.error,
+    '', () => fetchReportCustomers([...invoices.map(i => i.customer_id),
+      ...commissions.map(c => c.referrer_customer_id), ...commissions.map((c: any) => c.buyer_customer_id)]), NO_ROWS);
 
   // Reports loaded apart from the invoice records, each with its own error,
   // shown on the tab that uses it.
-  const affiliatesLoad = useReportLoad(true, String(refreshKey), async () =>
+  const affiliatesLoad = useReportLoad(now, on('commission', 'r_affiliate'), '', async () =>
     // Paged by id, then by name as report_affiliates orders them.
     (await fetchReportRows(() => supabase.rpc('report_affiliates'), ['customer_id']))
       .sort((a, b) => String(a.customer_name ?? '').localeCompare(String(b.customer_name ?? ''))), NO_ROWS);
   // Every row report_therapy returns is listed: the packages bought, and the
   // free vouchers still recorded against customers (the user, 10 Nov 2026).
   // The server itself leaves out the old same-day rewards since 502.
-  const therapyLoad = useReportLoad(true, String(refreshKey), () =>
+  const therapyLoad = useReportLoad(now, on('r_therapy'), '', () =>
     fetchReportRows(() => supabase.rpc('report_therapy'), ['entitlement_no', 'customer_name']), NO_ROWS);
   // A handful of rows, fetched without a paging key so the owner's configured
   // option order (sort_order) is kept.
-  const sourcesLoad = useReportLoad(true, `${refreshKey}|${dFrom}|${dTo}`, () =>
+  const sourcesLoad = useReportLoad(now, on('r_sources'), dates, () =>
     fetchReportRows(() => supabase.rpc('report_customer_sources', { p_from: dFrom || null, p_to: dTo || null }), []), NO_ROWS);
   // Phase 17 — TikTok settlement, all periods.
-  const ttSummaryLoad = useReportLoad<any>(true, String(refreshKey), async () =>
+  const onTikTok = on('r_tiktok'), onTransfers = on('r_transfers');
+  const ttSummaryLoad = useReportLoad<any>(now, onTikTok, '', async () =>
     (await fetchReportRows(() => supabase.rpc('report_tiktok_settlement_summary', { p_store_id: null, p_from: null, p_to: null }), ['total_settlement']))[0] ?? null, null);
-  const ttRowsLoad = useReportLoad(true, String(refreshKey), async () =>
+  const ttRowsLoad = useReportLoad(now, onTikTok, '', async () =>
     (await fetchReportRows(() => supabase.rpc('report_tiktok_settlement', { p_store_id: null, p_from: null, p_to: null }), ['row_id'])).sort(newestSettledFirst), NO_ROWS);
 
-  // Phase 18 — extended reports, fetched when their tab opens. The TikTok day
-  // and store tables cover the chosen reporting month: the same settled-date
-  // range (SGT) as the month's cards above them.
+  // Phase 18 — extended reports. The TikTok day and store tables cover the
+  // chosen reporting month: the same settled-date range (SGT) as the month's
+  // cards above them.
   const ttPeriod = settlementPeriod(ttMonth.year, ttMonth.month);
   const ttFrom = toIsoDate(ttPeriod.start), ttTo = toIsoDate(ttPeriod.end);
-  const onTikTok = tab === 'r_tiktok', onTransfers = tab === 'r_transfers';
-  const ttDailyLoad = useReportLoad(onTikTok, `${refreshKey}|${ttFrom}|${ttTo}`, () =>
+  const ttDailyLoad = useReportLoad(now, onTikTok, `${ttFrom}|${ttTo}`, () =>
     fetchReportRows(() => supabase.rpc('report_tiktok_settlement_daily', { p_store_id: null, p_from: ttFrom, p_to: ttTo }), ['day']), NO_ROWS);
-  const ttByStoreLoad = useReportLoad(onTikTok, `${refreshKey}|${ttFrom}|${ttTo}`, () =>
+  const ttByStoreLoad = useReportLoad(now, onTikTok, `${ttFrom}|${ttTo}`, () =>
     fetchReportRows(() => supabase.rpc('report_tiktok_settlement_by_store', { p_from: ttFrom, p_to: ttTo }), ['store_name']), NO_ROWS);
-  const ttQtyLoad = useReportLoad(onTikTok, String(refreshKey), async () =>
+  const ttQtyLoad = useReportLoad(now, onTikTok, '', async () =>
     (await fetchReportRows(() => supabase.rpc('report_tiktok_qty_sold', { p_store_id: null, p_from: null, p_to: null }), ['dimension', 'item_key']))
       .sort((a, b) => String(a.dimension).localeCompare(String(b.dimension)) || Number(b.net_units) - Number(a.net_units)), NO_ROWS);
-  const ttStatusLoad = useReportLoad(onTikTok, String(refreshKey), async () =>
+  const ttStatusLoad = useReportLoad(now, onTikTok, '', async () =>
     (await fetchReportRows(() => supabase.rpc('report_tiktok_orders_by_status', { p_store_id: null }), ['order_status']))
       .sort((a, b) => Number(b.order_items) - Number(a.order_items)), NO_ROWS);
   // One entry per event: its days, tickets by option, and event sales by store (370).
-  const eventsLoad = useReportLoad(tab === 'r_events', `${refreshKey}|${dFrom}|${dTo}`, async () => {
+  const eventsLoad = useReportLoad(now, on('r_events'), dates, async () => {
     const { data, error } = await supabase.rpc('report_events', { p_from: dFrom || null, p_to: dTo || null });
     if (error) throw error;
     return (data as any[]) ?? [];
   }, NO_ROWS);
   // 424: an exchange counts on its exchange date, so the list shows and sorts
   // by that day. Without it (before 424), the day it was saved, as before.
-  const exchLoad = useReportLoad(tab === 'r_exchange_inv', `${refreshKey}|${dFrom}|${dTo}`, async () =>
+  const exchLoad = useReportLoad(now, on('r_exchange_inv'), dates, async () =>
     (await fetchReportRows(() => supabase.rpc('report_exchange_invoices', { p_store_id: null, p_from: dFrom || null, p_to: dTo || null }), ['exchange_id']))
       .sort((a, b) => String(b.exchange_date ?? '').localeCompare(String(a.exchange_date ?? '')) || time(b.created_at) - time(a.created_at)), NO_ROWS);
-  const trOverdueLoad = useReportLoad(onTransfers, String(refreshKey), async () =>
+  const trOverdueLoad = useReportLoad(now, onTransfers, '', async () =>
     (await fetchReportRows(() => supabase.rpc('report_transfers_overdue', { p_days: 7 }), ['transfer_id']))
       .sort((a, b) => time(a.dispatched_at) - time(b.dispatched_at)), NO_ROWS);
-  const trReceiptsLoad = useReportLoad(onTransfers, `${refreshKey}|${dFrom}|${dTo}`, async () =>
+  const trReceiptsLoad = useReportLoad(now, onTransfers, dates, async () =>
     (await fetchReportRows(() => supabase.rpc('report_transfer_receipts', { p_from: dFrom || null, p_to: dTo || null }), ['transfer_id']))
       .sort((a, b) => time(b.received_at) - time(a.received_at)), NO_ROWS);
   // Newest receipt first, lines not yet received last — the function's own
   // order, which the paging sort replaces.
-  const trDiscLoad = useReportLoad(onTransfers, String(refreshKey), async () =>
+  const trDiscLoad = useReportLoad(now, onTransfers, '', async () =>
     (await fetchReportRows(() => supabase.rpc('report_transfer_discrepancies'), ['transfer_id', 'product_id', 'product_name', 'approved_quantity', 'received_quantity']))
       .sort((a, b) => (b.received_at ? time(b.received_at) : -Infinity) - (a.received_at ? time(a.received_at) : -Infinity)), NO_ROWS);
   const repAffiliate = affiliatesLoad.data, repTherapy = therapyLoad.data, repSources = sourcesLoad.data;
   const ttSummary = ttSummaryLoad.data, ttRows = ttRowsLoad.data;
 
-  // The period reports start once the invoice records have answered (loaded or
-  // failed), so they run once when the page opens, not once before the records
-  // and again after them; Refresh (refreshKey) and the Period run them again
-  // (427, REPORTS-9).
-  const coreFinished = coreLoaded || !!salesError;
-  useEffect(() => {
-    if (!coreFinished) return;
-    let cancelled = false;
-    const dated = (name: string) => {
-      let query = supabase.rpc(name);
-      if (dFrom) query = query.gte('paid_date', dFrom);
-      if (dTo) query = query.lte('paid_date', dTo);
-      return query;
-    };
-    const loadPeriodReports = async () => {
-      setPeriodLoading(true);
-      // Sales by Service Staff loads on its own: a failure in it never blanks the
-      // other period reports, and a failure in them never blanks it.
-      setStaffLoading(true);
-      supabase.rpc('report_sales_by_service_staff', { p_from: dFrom || null, p_to: dTo || null, p_store_id: null })
-        .then(r => { if (!cancelled) setStaffSales(r.error ? { error: r.error.message } : r.data); },
-              (e: any) => { if (!cancelled) setStaffSales({ error: e?.message || 'Unable to load the selected period.' }); })
-        .then(() => { if (!cancelled) setStaffLoading(false); });
-      try {
-        const [pricing, discounts, focLines, focSummaryResult, reconciliation] = await Promise.all([
-          fetchReportRows(() => dated('report_pricing'), ['invoice_id', 'line_kind', 'item_name', 'quantity', 'unit_price']),
-          fetchReportRows(() => dated('report_discounts'), ['invoice_id']),
-          fetchReportRows(() => supabase.rpc('report_foc_lines', { p_from: dFrom || null, p_to: dTo || null, p_store_id: null }), ['invoice_id', 'line_kind', 'description', 'quantity', 'foc_quantity']),
-          supabase.rpc('report_foc_summary', { p_from: dFrom || null, p_to: dTo || null, p_store_id: null }),
-          fetchReportRows(() => supabase.rpc('report_sales_reconciliation', { p_store_id: null, p_from: dFrom || null, p_to: dTo || null }), ['channel']),
-        ]);
-        if (focSummaryResult.error) throw new Error(focSummaryResult.error.message);
-        if (!cancelled) {
-          setRepPricing(pricing); setRepDiscounts(discounts); setRepFoc(focLines);
-          setFocSummary(focSummaryResult.data); setSalesRecon(reconciliation); setPeriodError('');
-        }
-      } catch (error: any) { if (!cancelled) setPeriodError(error.message || 'Unable to load the selected period.'); }
-      finally { if (!cancelled) setPeriodLoading(false); }
-    };
-    loadPeriodReports();
-    return () => { cancelled = true; };
-  }, [dFrom, dTo, refreshKey, coreFinished]);
+  // The reports of the invoices in the Period.
+  const period = { p_from: dFrom || null, p_to: dTo || null, p_store_id: null };
+  const dated = (name: string) => {
+    let query = supabase.rpc(name);
+    if (dFrom) query = query.gte('paid_date', dFrom);
+    if (dTo) query = query.lte('paid_date', dTo);
+    return query;
+  };
+  const answerOf = async (read: PromiseLike<{ data: any; error: any }>) => {
+    const { data, error } = await read;
+    if (error) throw error;
+    return data;
+  };
+  // Sales by Service Staff, computed on the server (358) so it reconciles to
+  // revenue to the cent and credits invoices with no "Served by" to their creator.
+  const staffLoad = useReportLoad<any>(now, on('sales_service_staff'), dates, () =>
+    answerOf(supabase.rpc('report_sales_by_service_staff', period)), null);
+  const pricingLoad = useReportLoad(now, on('r_pricing'), dates, () =>
+    fetchReportRows(() => dated('report_pricing'), ['invoice_id', 'line_kind', 'item_name', 'quantity', 'unit_price']), NO_ROWS);
+  const discountsLoad = useReportLoad(now, on('r_discounts'), dates, () =>
+    fetchReportRows(() => dated('report_discounts'), ['invoice_id']), NO_ROWS);
+  const focLoad = useReportLoad<[any[], any]>(now, on('r_foc'), dates, () => Promise.all([
+    fetchReportRows(() => supabase.rpc('report_foc_lines', period), ['invoice_id', 'line_kind', 'description', 'quantity', 'foc_quantity']),
+    answerOf(supabase.rpc('report_foc_summary', period)),
+  ]), [NO_ROWS, null]);
+  const reconLoad = useReportLoad(now, on('r_salesrecon'), dates, () =>
+    fetchReportRows(() => supabase.rpc('report_sales_reconciliation', period), ['channel']), NO_ROWS);
+  const staffSales = staffLoad.error ? { error: staffLoad.error } : staffLoad.data;
+  const repPricing = pricingLoad.data, repDiscounts = discountsLoad.data, salesRecon = reconLoad.data;
+  const [repFoc, focSummary] = focLoad.data;
 
   // Lookups by id, so no report scans a whole list for every row. Everything
   // derived below is memoised on its data and the period: switching tabs
   // recomputes nothing.
   const productById = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
-  const customerById = useMemo(() => new Map(customers.map(c => [c.id, c])), [customers]);
+  const buyerById = useMemo(() => new Map(buyersLoad.data.map(c => [c.id, c])), [buyersLoad.data]);
+  const customerById = useMemo(() => new Map(referrersLoad.data.map(c => [c.id, c])), [referrersLoad.data]);
   const staffNameById = useMemo(() => new Map(profiles.map(p => [p.id, p.full_name])), [profiles]);
   const invoiceById = useMemo(() => new Map(invoices.map(i => [i.id, i])), [invoices]);
 
@@ -516,10 +533,10 @@ const ReportsPage: React.FC = () => {
       g.count += 1; g.total += Number(i.total_amount); byCustomer.set(i.customer_id, g);
     }
     return Array.from(byCustomer, ([id, g]) => {
-      const c: any = customerById.get(id);
+      const c: any = buyerById.get(id);
       return { name: c?.full_name ?? 'Deleted customer', phone: c?.phone ?? '', dob: c?.date_of_birth ?? '', gender: c ? genderLabel(c) : '', occupation: c?.occupation ?? '', count: g.count, total: g.total };
     }).sort((a, b) => b.total - a.total);
-  }, [paid, customerById]);
+  }, [paid, buyerById]);
 
   const staffPName = (id: string) => staffNameById.get(id) ?? '—';
 
@@ -543,7 +560,6 @@ const ReportsPage: React.FC = () => {
   })), [staffSales]);
 
   const totalRevenue = useMemo(() => paid.reduce((s, i) => s + Number(i.total_amount), 0), [paid]);
-  const coreReady = coreLoaded && !salesError;
 
   // Grouping shown as a sublabel in the picker, so 22 reports are findable.
   const REPORT_GROUP: Record<string, string> = {
@@ -803,19 +819,25 @@ const ReportsPage: React.FC = () => {
     }
   };
 
-  const isPeriodReport = ['r_pricing', 'r_discounts', 'r_foc', 'r_salesrecon'].includes(tab);
   const staffTab = tab === 'sales_service_staff';
   const usesCore = !SEPARATE_TABS.includes(tab);
   // The separately loaded report behind a single-table tab.
   const tabLoad: ReportLoad<any> | null = tab === 'commission' || tab === 'r_affiliate' ? affiliatesLoad
     : tab === 'r_therapy' ? therapyLoad : tab === 'r_sources' ? sourcesLoad : tab === 'r_exchange_inv' ? exchLoad
     : tab === 'r_events' ? eventsLoad : null;
+  // What a tab built from the invoice records is made of besides.
+  const besides = ({
+    top_products: [productsLoad], sales_creator: [profilesLoad], vouchers: [vouchersLoad], promotions: [promotionsLoad], specials: [specialsLoad],
+    sales_affiliate: [commissionsLoad, referrersLoad], commission: [commissionsLoad, referrersLoad], customers: [buyersLoad], stock: [shelvesLoad, productsLoad],
+    r_pricing: [pricingLoad], r_discounts: [discountsLoad], r_foc: [focLoad], r_salesrecon: [reconLoad],
+  } as Partial<Record<Tab, ReportLoad<any>[]>>)[tab] ?? [];
+  const besidesError = besides.find(l => l.error)?.error ?? '';
   // TikTok and Transfers show several tables, each with its own loading and
   // error state; the page Export carries the main one.
   const multiTable = onTikTok || onTransfers;
   const mainLoad = onTikTok ? ttRowsLoad : trReceiptsLoad;
-  const reportBusy = (usesCore && loading) || (isPeriodReport && periodLoading) || (staffTab && staffLoading) || !!tabLoad?.loading;
-  const reportFailed = (usesCore && !!salesError) || (isPeriodReport && !!periodError) || !!tabLoad?.error;
+  const reportBusy = (usesCore && loading) || besides.some(l => l.loading) || (staffTab && staffLoad.loading) || !!tabLoad?.loading;
+  const reportFailed = (usesCore && !!salesError) || !!besidesError || !!tabLoad?.error;
   // Its error is shown on the tab itself; the export must not produce an empty sheet.
   const staffFailed = staffTab && !!staffSales?.error;
   const currentExport = exportFor(tab);
@@ -842,7 +864,7 @@ const ReportsPage: React.FC = () => {
 
   return (
     <div>
-      {(salesError || periodError) && <div role="alert" className="alert alert-danger">Reports could not be fully loaded: {salesError || periodError}</div>}
+      {(salesError || besidesError) && <div role="alert" className="alert alert-danger">Reports could not be fully loaded: {salesError || besidesError}</div>}
       <div className="page-header">
         <div><h2>Reports</h2><p>Overview across sales, stock, referrers, and customers. Recognized invoice sales: <strong style={{ color: 'var(--primary)' }}>{salesError ? 'unavailable' : coreLoaded ? money(totalRevenue) : '…'}</strong></p></div>
         <div style={{ display: 'flex', gap: 10 }}>
@@ -861,7 +883,7 @@ const ReportsPage: React.FC = () => {
             <label style={{ fontSize: 11.5, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Report</label>
             <SearchSelect
               value={tab}
-              onChange={v => v && setTab(v as Tab)}
+              onChange={v => v && openTab(v as Tab)}
               placeholder="Search reports…"
               options={TABS.map(t => ({
                 value: t.id,
@@ -966,7 +988,8 @@ const ReportsPage: React.FC = () => {
           sales_affiliate: { title: 'Sales value by referrer', data: salesByReferrer.map(r => ({ label: r.name, value: r.total, sub: `${r.count} invoice(s)` })), fmt: (n) => `S$${n.toFixed(2)}` },
         };
         const c = chartFor[tab];
-        if (!c || !coreReady) return null;
+        // One made of a list as well waits for all of it, as its table does.
+        if (!c || !coreReady || besidesError || (besides.length > 0 && reportBusy)) return null;
         return (
           <div className="card" style={{ marginBottom: 14 }}>
             <MiniBarChart title={c.title} data={c.data} format={c.fmt} limit={10} />
@@ -1145,8 +1168,9 @@ const ReportsPage: React.FC = () => {
                     storeId={null}
                     year={ttMonth.year}
                     month={ttMonth.month}
-                    onChangeMonth={(year, month) => setTtMonth({ year, month })}
-                    reloadKey={refreshKey}
+                    onChangeMonth={openMonth}
+                    reloadKey={moment.key}
+                    onRefresh={refresh}
                   />
                   <h3 style={{ fontSize: 14, margin: '22px 0 4px' }}>Imported source totals (all periods)</h3>
                   <p style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8 }}>

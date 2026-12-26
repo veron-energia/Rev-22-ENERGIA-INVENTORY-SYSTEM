@@ -41,6 +41,37 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const UNREACHABLE = 'The server could not be reached to load your account. Check your connection and try again.';
 
+/**
+ * What is on screen already, when the new answer says the same. The account is
+ * read again each time the tab comes back into view; an answer that changes
+ * nothing then draws nothing again (every page reads this context).
+ */
+const unlessSame = <T,>(next: T) => (now: T): T => (JSON.stringify(now) === JSON.stringify(next) ? now : next);
+
+/**
+ * A part of the account that could not be read is asked for once more before
+ * it counts as failed. The app used to read the account twice as it opened, so
+ * one refused request was covered by the next. It reads it once now (571), and
+ * the stores with it: refused, they would open the page with none, unsaid.
+ */
+const onceMore = async <T extends { error: unknown }>(ask: () => PromiseLike<T>): Promise<T> => {
+  const answer = await ask();
+  return answer.error ? ask() : answer;
+};
+
+// 539 (security audit of 17 Nov 2026, M13): a login reads only the columns
+// PROFILE_COLUMNS names from the table, before and after 539 alike
+// (select('*') fails once 539 is in).
+const readProfile = (userId: string) => onceMore(() => supabase
+  .from('profiles').select(PROFILE_COLUMNS).eq('id', userId).maybeSingle());
+const readAssignments = (userId: string) => onceMore(() => supabase
+  .from('user_store_assignments').select('*').eq('user_id', userId));
+// RLS on affiliate_accounts limits this to the user's own row.
+const readAffiliate = (userId: string) => onceMore(() => supabase
+  .from('affiliate_accounts')
+  .select('id, auth_user_id, customer_id, affiliate_id, status')
+  .eq('auth_user_id', userId).maybeSingle());
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [actorType, setActorType] = useState<ActorType>(null);
@@ -83,14 +114,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // shows the connection error, so the guards do not send it elsewhere.
     const known = loadedFor.current === userId && loadedActor.current !== null;
 
-    // 1) Staff? A profiles row keyed by auth.uid().
-    // 539 (security audit of 17 Nov 2026, M13): a login reads only the
-    // columns PROFILE_COLUMNS names from the table, before and after 539 alike
-    // (select('*') fails once 539 is in). Its login email is the session's;
-    // personal phone and email are not needed here (Users & Roles reads them).
-    const [{ data: profileData, error: profileError }, { data: sessionData }] = await Promise.all([
-      supabase.from('profiles').select(PROFILE_COLUMNS).eq('id', userId).maybeSingle(),
+    // Staff and affiliates each need a second read. It goes out together with
+    // the first, not after it (571): the affiliate's own row inside the portal
+    // and for a login already known as an affiliate, the store assignments
+    // everywhere else. A wrong guess costs one small read; the one needed is
+    // then made below, as before.
+    const asAffiliate = known ? loadedActor.current === 'affiliate'
+      : window.location.pathname.startsWith('/affiliate/');
+
+    // 1) Staff? A profiles row keyed by auth.uid(). Its login email is the
+    // session's; personal phone and email are not needed here (Users & Roles
+    // reads them).
+    const [{ data: profileData, error: profileError }, { data: sessionData }, assigned, claimed] = await Promise.all([
+      readProfile(userId),
       supabase.auth.getSession(),
+      asAffiliate ? null : readAssignments(userId),
+      asAffiliate ? readAffiliate(userId) : null,
     ]);
     if (stale()) return;
 
@@ -117,23 +156,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(null);
       setActorType('staff');
       const login = sessionData?.session?.user;
-      setProfile(withContacts(profileData as unknown as Profile, { email: login?.id === userId ? login.email ?? '' : '' }));
+      setProfile(unlessSame<Profile | null>(
+        withContacts(profileData as unknown as Profile, { email: login?.id === userId ? login.email ?? '' : '' })));
       setAffiliateAccount(null);
       loadedFor.current = userId;
       loadedActor.current = 'staff';
-      const { data: assignData, error: assignError } = await supabase
-        .from('user_store_assignments').select('*').eq('user_id', userId);
+      const { data: assignData, error: assignError } = assigned ?? await readAssignments(userId);
       if (stale()) return;
-      if (!assignError || !known) setAssignments((assignData as UserStoreAssignment[]) ?? []);
+      if (!assignError || !known) setAssignments(unlessSame((assignData as UserStoreAssignment[]) ?? []));
       return;
     }
 
     // 2) Affiliate? An affiliate_accounts row keyed by auth.uid().
-    //    RLS on affiliate_accounts limits this to the user's own row.
-    const { data: acct, error: acctError } = await supabase
-      .from('affiliate_accounts')
-      .select('id, auth_user_id, customer_id, affiliate_id, status')
-      .eq('auth_user_id', userId).maybeSingle();
+    const { data: acct, error: acctError } = claimed ?? await readAffiliate(userId);
     if (stale()) return;
 
     if (acctError) {
@@ -147,9 +182,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (acct) {
       setError(null);
       setActorType('affiliate');
-      setAffiliateAccount(acct as AffiliateAccount);
+      setAffiliateAccount(unlessSame<AffiliateAccount | null>(acct as AffiliateAccount));
       setProfile(null);
-      setAssignments([]);
+      setAssignments(unlessSame<UserStoreAssignment[]>([]));
       loadedFor.current = userId;
       loadedActor.current = 'affiliate';
       return;
@@ -161,44 +196,73 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     loadedActor.current = null;
   }, [clearActor]);
 
+  // Nobody is signed in any more. A read of the account still on its way for
+  // the login that left is dropped when it lands.
+  const forget = useCallback(() => {
+    appliedSeq.current = ++resolveSeq.current;
+    loadedFor.current = null;
+    loadedActor.current = null;
+    clearActor();
+  }, [clearActor]);
+
   useEffect(() => {
     let live = true;
+    // While the app opens, the same login is announced two to four times in a
+    // row: by getSession, by INITIAL_SESSION and, when the stored token had run
+    // out, by TOKEN_REFRESHED and SIGNED_IN. Nothing can have changed between
+    // them, so the first one starts the read and the others wait for it (571;
+    // before, each of them read the account again). Once that read is in, or
+    // nobody is signed in, every signal reads for itself, as before.
+    let opened = false;
+    let opening: { userId: string; read: Promise<void> } | null = null;
+    const read = (userId: string): Promise<void> => {
+      if (opened) return resolveActor(userId);
+      if (opening?.userId === userId) return opening.read;
+      const first = { userId, read: resolveActor(userId).finally(() => { if (opening === first) { opened = true; opening = null; } }) };
+      opening = first;
+      return first.read;
+    };
+    // How many sign-ins are being read: the loader stays until the last is in.
+    let signingIn = 0;
+
     supabase.auth.getSession().then(({ data }) => {
       if (!live) return;
-      setSession(data.session);
+      setSession(unlessSame(data.session));
       if (data.session?.user) {
-        resolveActor(data.session.user.id).finally(() => { if (live) setLoading(false); });
+        read(data.session.user.id).finally(() => { if (live) setLoading(false); });
       } else {
+        opened = true;
         setLoading(false);
       }
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, newSession) => {
-      setSession(newSession);
+      setSession(unlessSame(newSession));
       const userId = newSession?.user?.id;
       if (!userId) {
-        loadedFor.current = null;
-        loadedActor.current = null;
-        clearActor();
+        opened = true; opening = null;
+        forget();
         return;
       }
-      // The hourly token refresh does not change who this is, so the account
-      // is not read again. A login switched off is signed out by the
-      // database (412), which arrives here as a sign-out.
-      if (event === 'TOKEN_REFRESHED' && loadedFor.current === userId) return;
-      // Already loaded (a tab coming back into view, an account update): read
-      // it again in the background; the page stays as it is.
-      if (loadedFor.current === userId) {
+      if (opening?.userId !== userId && loadedFor.current === userId) {
+        // The hourly token refresh does not change who this is, so the account
+        // is not read again. A login switched off is signed out by the
+        // database (412), which arrives here as a sign-out. INITIAL_SESSION
+        // repeats the login this page has just opened with.
+        if (event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') return;
+        // Already loaded (a tab coming back into view, an account update): read
+        // it again in the background; the page stays as it is.
         void resolveActor(userId);
         return;
       }
       // A new sign-in: the loader shows until the account is read.
+      signingIn += 1;
       setResolving(true);
-      resolveActor(userId).finally(() => { if (live) setResolving(false); });
+      read(userId).finally(() => { signingIn -= 1; if (live && signingIn === 0) setResolving(false); });
     });
 
     return () => { live = false; sub.subscription.unsubscribe(); };
-  }, [resolveActor, clearActor]);
+  }, [resolveActor, forget]);
 
   const signIn = useCallback(async (email: string, password: string) => {
     setError(null);
@@ -211,10 +275,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
-    loadedFor.current = null;
-    loadedActor.current = null;
-    clearActor();
-  }, [clearActor]);
+    forget();
+  }, [forget]);
 
   // 437: read the session supabase-js holds now, not the one this render saw.
   // Right after a sign-up signs in, the page that finishes the sign-up can
