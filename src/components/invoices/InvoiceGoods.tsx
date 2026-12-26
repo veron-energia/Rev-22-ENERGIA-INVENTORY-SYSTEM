@@ -127,7 +127,7 @@ export function InvoiceGoodsPanel({ goods, error, onRecordReturn }: {
           {(goods.special_delivered_total ?? 0) > 0 ? `, ${goods.special_delivered_total} delivered` : ''}
           {open || (goods.special_to_collect_total ?? 0) > 0
             ? `, ${(open ? goods.to_collect_total : 0) + (goods.special_to_collect_total ?? 0)} to collect` : ''}
-          {open && goods.fulfil_from_warehouse ? ' (fulfilled from a warehouse at full payment)' : ''}
+          {open && goods.fulfil_from_warehouse ? ' (fulfilled from a warehouse)' : ''}
         </div>
         {(goods.can_record_return || goods.can_record_special_return) && onRecordReturn &&
           <button type="button" className="btn btn-secondary btn-sm" onClick={onRecordReturn}>Record items returned</button>}

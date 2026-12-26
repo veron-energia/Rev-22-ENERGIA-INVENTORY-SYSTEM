@@ -170,7 +170,7 @@ export function bundleQuoteFromRpc(data) {
  */
 export function affiliateHint(ctx) {
   const name = ctx && ctx.affiliate ? String(ctx.affiliate) : null;
-  if (!name) return 'The original sale had no affiliate, so left empty this exchange has none.';
+  if (!name) return "No affiliate was chosen on the original sale. Left empty, this exchange is credited like the sale: to the customer's referrer, if there is one, or to nobody if the sale says None.";
   if (ctx.affiliate_inherited_id) return `Left empty, this exchange keeps the original sale's affiliate (${name}).`;
   return `Original sale: ${name} (no longer eligible), so left empty this exchange has no affiliate.`;
 }

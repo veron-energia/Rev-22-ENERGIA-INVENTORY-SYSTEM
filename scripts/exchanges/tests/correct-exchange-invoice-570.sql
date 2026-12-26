@@ -400,6 +400,11 @@ select pg_temp.check(pg_temp.foresees('j2/sale', '{}', l) like '0.00 completed_f
   from pg_temp.lines('j2/sale', '{"foc_quantity": 1, "foc_reason": "X570 goodwill"}') l;
 
 -- ═════ K Putting it in, and taking it out ═════
+-- 572 changed two of the three functions after 570, so it comes out first, as it has to before 570 can.
+select position('572' in pg_get_functiondef('public.create_exchange_invoice(uuid)'::regprocedure)) > 0 as have_572 \gset
+\if :have_572
+\ir ../../invoices/undo-572.sql
+\endif
 create function pg_temp.fns() returns text language sql as $$ select string_agg(md5(pg_get_functiondef(p.oid)) || p.proacl::text, ' ' order by p.oid::regprocedure::text collate "C") from pg_proc p
   where p.oid in ('public.correct_invoice(uuid,jsonb,jsonb,text,uuid)'::regprocedure, 'public.preview_invoice_correction(uuid,jsonb)'::regprocedure, 'public.create_exchange_invoice(uuid)'::regprocedure) $$;
 create function pg_temp.settings() returns text language sql as $$ select string_agg(p.oid::regprocedure || ' ' || p.proacl::text || ' ' || p.proowner::regrole || ' ' || p.prosecdef || ' ' || p.provolatile::text || ' ' || coalesce(p.proconfig::text, '-'), ' ' order by p.oid::regprocedure::text collate "C") from pg_proc p

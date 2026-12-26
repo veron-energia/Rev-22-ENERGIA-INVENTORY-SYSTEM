@@ -2565,6 +2565,7 @@ const InvoicesPage: React.FC = () => {
   const conflictRows = (before: Invoice | null, after: Invoice) => {
     const b: any = before ?? {}; const a: any = after;
     const row = (label: string, x: string, y: string) => ({ label, before: x, after: y, changed: x !== y });
+    const affiliate = (i: any) => i.affiliate_id ? 'set' : i.affiliate_selection_explicit ? 'None chosen' : 'none'; // 572
     return [
       row('Status', String(b.status ?? '—'), String(a.status ?? '—')),
       row('Total', money(Number(b.total_amount ?? 0)), money(Number(a.total_amount ?? 0))),
@@ -2572,7 +2573,7 @@ const InvoicesPage: React.FC = () => {
       row('Customer', b.customer_id ? custName(b.customer_id) : '—', a.customer_id ? custName(a.customer_id) : '—'),
       row('Store', b.store_id ? storeName(b.store_id) : '—', a.store_id ? storeName(a.store_id) : '—'),
       row('Invoice date', b.business_date ?? '—', a.business_date ?? '—'),
-      row('Affiliate', b.affiliate_id ? 'set' : 'none', a.affiliate_id ? 'set' : 'none'),
+      row('Affiliate', affiliate(b), affiliate(a)),
       row('Manual discount', money(Number(b.manual_discount ?? 0)), money(Number(a.manual_discount ?? 0))),
       // Every discount together, the lines' own included.
       row('All discounts', money(Number(b.discount_total ?? 0)), money(Number(a.discount_total ?? 0))),
@@ -4106,6 +4107,9 @@ const InvoicesPage: React.FC = () => {
               </div>
             </div>}
             {cCustomer && (() => {
+              // 572: not where the invoice has a choice of its own (an affiliate, or "None"), or one was just made here.
+              const saved: any = editingInvoiceId ? editConflict?.fresh ?? editBaseRef.current : null;
+              if (editingInvoiceId && (affTouched || saved?.affiliate_id || saved?.affiliate_selection_explicit)) return null;
               const cust = customerOf(cCustomer);
               const referrer = cust?.referred_by ? customerOf(cust.referred_by) : null;
               return (
@@ -5167,15 +5171,15 @@ const InvoicesPage: React.FC = () => {
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <SearchSelect style={{ maxWidth: 300, flex: 1 }}
                     placeholder="Search affiliate name, phone or email…"
-                    value={(detail as any).affiliate_id ?? (effAffiliate?.affiliate_id ?? '')}
+                    value={(detail as any).affiliate_id ?? ((detail as any).affiliate_selection_explicit ? 'none' : effAffiliate?.affiliate_id ?? '')}
                     disabled={affiliateBusy}
-                    onChange={v => changeInvoiceAffiliate(v === '' ? null : v)}
-                    options={affiliateOptions.map((a: any) => ({
+                    onChange={v => changeInvoiceAffiliate(v === '' || v === 'none' ? null : v)}
+                    options={[{ value: 'none', label: 'None — no affiliate for this invoice' }, ...affiliateOptions.map((a: any) => ({
                       value: a.affiliate_id,
                       label: a.full_name,
                       sublabel: [a.phone, a.email].filter(Boolean).join(' · ') || undefined,
                       search: `${a.full_name} ${a.phone ?? ''} ${a.email ?? ''}`,
-                    }))} />
+                    }))]} />
                   {affiliateBusy && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Saving…</span>}
                 </div>
                 ) : (
@@ -5195,6 +5199,11 @@ const InvoicesPage: React.FC = () => {
                     {effAffiliate.is_registered_affiliate && effAffiliate.is_active_affiliate === false && (
                       <span style={{ color: 'var(--danger)' }}> Their affiliate account is not active, so commission will be blocked.</span>
                     )}
+                  </div>
+                ) : (detail as any).affiliate_selection_explicit && !(detail as any).affiliate_id ? (
+                  // 572: "None" is a choice of its own: without it the customer's referrer would earn.
+                  <div data-invoice-affiliate-none style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 5 }}>
+                    None chosen: no affiliate earns on this invoice, not the customer's referrer either.
                   </div>
                 ) : (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 5 }}>
@@ -5242,7 +5251,9 @@ const InvoicesPage: React.FC = () => {
             </div></div>}
             {creditNote && <div className="alert alert-info" role="status" data-testid="credit-balance-unread"><span>ℹ</span><div>{creditNote}</div></div>}
 
-            {isOwnerOrManager(profile?.role) && ['draft','unpaid','partially_paid'].includes(detail.status) && (
+            {/* 572: not on the invoice of an exchange, whose items left the store with it; one that has a warehouse can be set back. */}
+            {isOwnerOrManager(profile?.role) && ['draft','unpaid','partially_paid'].includes(detail.status)
+              && (!(detail as any).is_exchange || (detail as any).fulfil_warehouse_id) && (
               <div>
                 <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 4 }}>Fulfil from</div>
                 <select value={(detail as any).fulfil_warehouse_id ?? ''} disabled={fulfilBusy} style={{ maxWidth: 280 }}
@@ -5252,6 +5263,7 @@ const InvoicesPage: React.FC = () => {
                 </select>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
                   Choosing a warehouse takes the goods out of warehouse stock instead of this store's.
+                  What it sent and came back in good condition, and what a promotion contains, comes from the store.
                   The invoice still belongs to the store for pricing, commission and reporting.
                   Owner/Manager only.
                 </div>
@@ -5565,7 +5577,8 @@ const InvoicesPage: React.FC = () => {
                 {!askGoods && detailGoods?.fulfil_from_warehouse && detailGoods.to_collect_total > 0
                   && payTotal > 0 && payTotal < Number(detailFinancial?.outstanding ?? 0) - 0.005 && (
                   <p style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted)' }}>
-                    This invoice is fulfilled from a warehouse: its goods leave the warehouse when it is paid in full.
+                    This invoice is fulfilled from a warehouse. When it is paid in full, the warehouse sends what it has not sent yet.
+                    What it sent and came back in good condition, and what a promotion contains, comes from the store.
                   </p>
                 )}
               </div>

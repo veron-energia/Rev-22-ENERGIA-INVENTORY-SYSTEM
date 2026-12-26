@@ -144,7 +144,9 @@ test('455: the server\'s "Bundle component" reads as Items, the mode\'s name on 
 });
 
 test('the affiliate line says what an exchange left empty is credited to', () => {
-  assert.equal(affiliateHint(null), 'The original sale had no affiliate, so left empty this exchange has none.');
+  // 572: the customer's referrer earns on such an exchange as on the sale, unless the sale says "None".
+  assert.equal(affiliateHint(null),
+    "No affiliate was chosen on the original sale. Left empty, this exchange is credited like the sale: to the customer's referrer, if there is one, or to nobody if the sale says None.");
   assert.equal(affiliateHint({ affiliate: 'Pat Referrer', affiliate_inherited_id: 'ca-1' }),
     "Left empty, this exchange keeps the original sale's affiliate (Pat Referrer).");
   assert.equal(affiliateHint({ affiliate: 'Pat Referrer', affiliate_inherited_id: null }),
