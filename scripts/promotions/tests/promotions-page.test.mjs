@@ -18,6 +18,9 @@
 // for products only) and that is cleared for the next group. A new promotion's
 // hint says whether the stores get its price.
 //
+// 574: "Therapy service" stands after "Therapy" in both item lists; it saves
+// a treatment with the service's id, and a typed treatment is saved as before.
+//
 // Run: node --test scripts/promotions/tests/promotions-page.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -98,6 +101,7 @@ function makeFixture() {
     groups: [{ id: 'g-1', promotion_id: 'pr-live', label: 'Pick one', item_kind: 'product', choose_qty: 1, base_mode: 'cheapest', created_at: '2026-09-01T00:00:00Z' }],
     options: [{ id: 'o-1', group_id: 'g-1', product_id: 'p-a' }],
     sold: { 'pr-live': 3 },
+    services: [{ id: 'sv-1', name: 'XP Wrap', service_code: 'XPW', duration_minutes: 60, standard_price: 120, is_active: true, deleted_at: null }],
   };
 }
 function createBackend(fx) {
@@ -106,7 +110,7 @@ function createBackend(fx) {
   const tables = {
     promotions: fx.promotions, products: fx.products, vouchers: [], stores: fx.stores,
     promotion_items: fx.items, promotion_choice_groups: fx.groups, promotion_choice_options: fx.options,
-    unlimited_therapy_packages: [], credit_packages: [], invoice_items: [],
+    unlimited_therapy_packages: [], credit_packages: [], invoice_items: [], therapy_services: fx.services,
   };
   const rpcs = {
     promotion_original_total: () => 160,
@@ -391,4 +395,59 @@ test('only a products group saves its dearest base, and the base is cleared for 
   await click(addGroupButton());
   const ins = backend.calls.filter(c => c.name === 'promotion_choice_groups' && c.op === 'insert').map(c => [c.row.label, c.row.item_kind, c.row.base_mode]);
   assert.deepEqual(ins, [['Pick a colour', 'product', 'highest'], ['Pick a voucher', 'voucher', 'cheapest']]);
+});
+
+// ── 574: a therapy service as an item ─────────────────────────────────────
+const typeSel = () => [...modal().querySelectorAll('select')].find(sel => [...sel.options].some(o => o.value === 'treatment') && [...sel.options].some(o => o.value === 'voucher'));
+const optionValues = () => [...typeSel().options].map(o => o.value);
+async function pickService(name) {
+  await click([...modal().querySelectorAll('button')].find(b => b.textContent.includes('Search therapy service')));
+  const opt = [...modal().querySelectorAll('div')].find(d => d.style.cursor === 'pointer' && d.textContent.includes(name));
+  await click(opt);
+}
+const qtyInput = () => modal().querySelector('input[placeholder="Qty"]');
+const itemCalls = () => backend.calls.filter(c => c.name === 'add_promotion_item').map(c => c.args);
+
+test('574: the Add window offers Therapy service after Therapy and saves it as a treatment with its service', async () => {
+  await mount();
+  await click(button('Add Promotion'));
+  assert.deepEqual(optionValues().slice(optionValues().indexOf('therapy'), optionValues().indexOf('therapy') + 2), ['therapy', 'therapy_service']);
+  assert.equal([...typeSel().options].find(o => o.value === 'therapy_service').textContent, 'Therapy service');
+  await setValue(typeSel(), 'therapy_service');
+  await pickService('XP Wrap');
+  await setValue(qtyInput(), '4');
+  await click([...modal().querySelectorAll('button')].find(b => b.textContent.trim() === 'Add'));
+  assert.ok(modal().textContent.includes('XP Wrap'), 'the draft names the service');
+  await setValue(typeSel(), 'treatment');
+  await setValue(modal().querySelector('input[placeholder="Treatment name"]'), 'XP Typed Rub');
+  await setValue(qtyInput(), '2');
+  await click([...modal().querySelectorAll('button')].find(b => b.textContent.trim() === 'Add'));
+  await setValue(nameInput(), 'XP Spa');
+  await setValue(modal().querySelector('input[placeholder="e.g. BUNDLE1"]'), 'XPSPA');
+  await setValue(priceInput(), '900');
+  await click(button('Save & Add Items', modal()));
+  const calls = itemCalls();
+  assert.equal(calls.length, 2, JSON.stringify(calls));
+  assert.deepEqual([calls[0].p_item_type, calls[0].p_therapy_service_id, calls[0].p_quantity, calls[0].p_treatment_name], ['treatment', 'sv-1', 4, null]);
+  assert.deepEqual([calls[1].p_item_type, 'p_therapy_service_id' in calls[1], calls[1].p_quantity, calls[1].p_treatment_name], ['treatment', false, 2, 'XP Typed Rub']);
+});
+
+test('574: the Items window offers Therapy service after Therapy, refuses none chosen, and saves kind, service and quantity', async () => {
+  await mount();
+  await click([...row('XP Live').querySelectorAll('button')].find(b => b.textContent.includes('Items')));
+  assert.deepEqual(optionValues().slice(optionValues().indexOf('therapy'), optionValues().indexOf('therapy') + 2), ['therapy', 'therapy_service']);
+  const addBtn = () => [...modal().querySelectorAll('button')].find(b => b.textContent.trim() === 'Add');
+  await setValue(typeSel(), 'therapy_service');
+  await click(addBtn());
+  assert.equal(itemCalls().length, 0, 'saved without a service');
+  assert.ok(modal().textContent.includes('Select a therapy service.'));
+  await pickService('XP Wrap');
+  await setValue(qtyInput(), '7');
+  await click(addBtn());
+  assert.deepEqual(itemCalls().map(a => [a.p_item_type, a.p_therapy_service_id, a.p_quantity, a.p_treatment_name]), [['treatment', 'sv-1', 7, null]]);
+  await setValue(typeSel(), 'treatment');
+  await setValue(modal().querySelector('input[placeholder="Treatment name"]'), 'XP Typed Rub');
+  await click(addBtn());
+  const typed = itemCalls()[1];
+  assert.deepEqual([typed.p_item_type, 'p_therapy_service_id' in typed, typed.p_treatment_name], ['treatment', false, 'XP Typed Rub']);
 });

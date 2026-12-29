@@ -63,6 +63,7 @@ const PromotionsPage: React.FC = () => {
   const [dgBase, setDgBase] = useState<'cheapest' | 'highest'>('cheapest');
   const [ngBase, setNgBase] = useState<'cheapest' | 'highest'>('cheapest');
   const [therapyPkgs, setTherapyPkgs] = useState<any[]>([]);
+  const [services, setServices] = useState<any[]>([]);
   const [creditPkgs, setCreditPkgs] = useState<any[]>([]);
   const [err, setErr] = useState<string | null>(null);
 
@@ -76,17 +77,19 @@ const PromotionsPage: React.FC = () => {
   const [itemListErr, setItemListErr] = useState<string | null>(null);
   const [itemBusy, setItemBusy] = useState(false);
   // new-item form
-  const [niType, setNiType] = useState<PromotionItemType>('product');
+  // 574: "Therapy service" is saved as a treatment that names the service.
+  const [niType, setNiType] = useState<PromotionItemType | 'therapy_service'>('product');
   const [niProduct, setNiProduct] = useState('');
   const [niVoucher, setNiVoucher] = useState('');
   const [niChild, setNiChild] = useState('');
   const [niTreatment, setNiTreatment] = useState('');
   const [niTherapy, setNiTherapy] = useState('');
+  const [niService, setNiService] = useState('');
   const [niCredit, setNiCredit] = useState('');
   const [niQty, setNiQty] = useState(1);
 
   // Draft items chosen inside the Add Promotion modal (saved after the promotion is created).
-  interface DraftItem { item_type: PromotionItemType; product_id: string; voucher_id: string; child_promotion_id: string; treatment_name: string; quantity: number; }
+  interface DraftItem { item_type: PromotionItemType; product_id: string; voucher_id: string; child_promotion_id: string; treatment_name: string; quantity: number; therapy_service_id?: string; }
   const [dItems, setDItems] = useState<DraftItem[]>([]);
   const [dErr, setDErr] = useState<string | null>(null);
   // Draft choice groups chosen inside the Add Promotion modal.
@@ -112,7 +115,7 @@ const PromotionsPage: React.FC = () => {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [p, pr, vc, st, pi, tp, cp] = await Promise.all([
+    const [p, pr, vc, st, pi, tp, cp, sv] = await Promise.all([
       supabase.from('promotions').select('*').is('deleted_at', null).order('created_at', { ascending: false }),
       supabase.from('products').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
       supabase.from('vouchers').select('*').is('deleted_at', null).eq('is_active', true).order('name'),
@@ -120,12 +123,14 @@ const PromotionsPage: React.FC = () => {
       supabase.from('promotion_items').select('promotion_id').eq('item_type', 'promotion'),
       supabase.from('unlimited_therapy_packages').select('id,name,sku').is('deleted_at', null).eq('is_active', true).order('name'),
       supabase.from('credit_packages').select('id,name,sku').is('deleted_at', null).eq('is_active', true).order('name'),
+      supabase.from('therapy_services').select('id,name,service_code,duration_minutes,standard_price').is('deleted_at', null).eq('is_active', true).order('name'),
     ]);
     setRows((p.data as Promotion[]) ?? []);
     setProducts((pr.data as Product[]) ?? []);
     setVouchers((vc.data as Voucher[]) ?? []);
     setTherapyPkgs((tp.data as any[]) ?? []);
     setCreditPkgs((cp.data as any[]) ?? []);
+    setServices((sv.data as any[]) ?? []);
     setStores((st.data as Store[]) ?? []);
     setPromosWithChildren(new Set(((pi.data as any[]) ?? []).map(x => x.promotion_id)));
     setLoading(false);
@@ -153,9 +158,13 @@ const PromotionsPage: React.FC = () => {
     if (niType === 'promotion' && !niChild) { setDErr('Select a promotion.'); return; }
     if (niType === 'treatment' && !niTreatment.trim()) { setDErr('Enter a treatment name.'); return; }
     if (niType === 'therapy' && !niTherapy) { setDErr('Select a therapy package.'); return; }
+    if (niType === 'therapy_service' && !niService) { setDErr('Select a therapy service.'); return; }
     if (niType === 'credit_package' && !niCredit) { setDErr('Select a credit package.'); return; }
     if (!niQty || niQty <= 0) { setDErr('Quantity must be greater than zero.'); return; }
-    setDItems(ds => [...ds, {
+    setDItems(ds => [...ds, niType === 'therapy_service' ? {
+      item_type: 'treatment', product_id: '', voucher_id: '', child_promotion_id: '', treatment_name: '', quantity: niQty,
+      therapy_service_id: niService,
+    } : {
       item_type: niType, product_id: niProduct, voucher_id: niVoucher,
       child_promotion_id: niChild, treatment_name: niTreatment.trim(), quantity: niQty,
       therapy_package_id: niTherapy, credit_package_id: niCredit,
@@ -163,12 +172,12 @@ const PromotionsPage: React.FC = () => {
     resetNewItem();
   };
 
-  const draftLabel = (d: { item_type: PromotionItemType; product_id: string; voucher_id: string; child_promotion_id: string; treatment_name: string; therapy_package_id?: string; credit_package_id?: string }) => {
+  const draftLabel = (d: { item_type: PromotionItemType; product_id: string; voucher_id: string; child_promotion_id: string; treatment_name: string; therapy_package_id?: string; credit_package_id?: string; therapy_service_id?: string }) => {
     switch (d.item_type) {
       case 'product': return `📦 ${pName(d.product_id)}`;
       case 'voucher': return `🎟 ${vName(d.voucher_id)}`;
       case 'promotion': return `🧩 ${promoName(d.child_promotion_id)} (nested)`;
-      case 'treatment': return `💆 ${d.treatment_name}`;
+      case 'treatment': return `💆 ${d.therapy_service_id ? services.find((x: any) => x.id === d.therapy_service_id)?.name ?? 'Therapy service' : d.treatment_name}`;
       case 'therapy': return `✨ ${therapyPkgs.find((t: any) => t.id === (d as any).therapy_package_id)?.name ?? 'Therapy'}`;
       case 'credit_package': return `💳 ${creditPkgs.find((c: any) => c.id === (d as any).credit_package_id)?.name ?? 'Credit package'}`;
     }
@@ -223,10 +232,11 @@ const PromotionsPage: React.FC = () => {
           p_product_id: d.item_type === 'product' ? d.product_id : null,
           p_voucher_id: d.item_type === 'voucher' ? d.voucher_id : null,
           p_child_promotion_id: d.item_type === 'promotion' ? d.child_promotion_id : null,
-          p_treatment_name: d.item_type === 'treatment' ? d.treatment_name : null,
+          p_treatment_name: d.item_type === 'treatment' && !d.therapy_service_id ? d.treatment_name : null,
           p_therapy_package_id: d.item_type === 'therapy' ? (d as any).therapy_package_id : null,
           p_credit_package_id: d.item_type === 'credit_package' ? (d as any).credit_package_id : null,
           p_quantity: d.quantity, p_notes: null,
+          ...(d.therapy_service_id ? { p_therapy_service_id: d.therapy_service_id } : {}),
         });
         if (error && !firstErr) firstErr = error.message;
       }
@@ -367,7 +377,7 @@ const PromotionsPage: React.FC = () => {
   };
   const resetNewItem = () => {
     setNiType('product'); setNiProduct(''); setNiVoucher(''); setNiChild('');
-    setNiTreatment(''); setNiTherapy(''); setNiCredit(''); setNiQty(1);
+    setNiTreatment(''); setNiTherapy(''); setNiService(''); setNiCredit(''); setNiQty(1);
   };
 
   // Recompute original total when items or store change.
@@ -381,9 +391,10 @@ const PromotionsPage: React.FC = () => {
 
   const addItem = async () => {
     if (!itemsFor) return;
+    if (niType === 'therapy_service' && !niService) { setItemErr('Select a therapy service.'); return; }
     setItemBusy(true); setItemErr(null);
     const { error } = await supabase.rpc('add_promotion_item', {
-      p_promotion_id: itemsFor.id, p_item_type: niType,
+      p_promotion_id: itemsFor.id, p_item_type: niType === 'therapy_service' ? 'treatment' : niType,
       p_product_id: niType === 'product' ? niProduct || null : null,
       p_voucher_id: niType === 'voucher' ? niVoucher || null : null,
       p_child_promotion_id: niType === 'promotion' ? niChild || null : null,
@@ -391,6 +402,7 @@ const PromotionsPage: React.FC = () => {
       p_therapy_package_id: niType === 'therapy' ? niTherapy || null : null,
       p_credit_package_id: niType === 'credit_package' ? niCredit || null : null,
       p_quantity: niQty, p_notes: null,
+      ...(niType === 'therapy_service' ? { p_therapy_service_id: niService } : {}),
     });
     setItemBusy(false);
     if (error) { setItemErr(error.message); return; }
@@ -608,11 +620,12 @@ const PromotionsPage: React.FC = () => {
                 )}
                 {dErr && <div className="alert alert-danger" style={{ marginTop: 6 }}><span>⚠</span><div>{dErr}</div></div>}
                 <div style={{ display: 'flex', gap: 8, marginTop: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <select value={niType} onChange={e => setNiType(e.target.value as PromotionItemType)} style={{ width: 120 }}>
+                  <select value={niType} onChange={e => setNiType(e.target.value as PromotionItemType | 'therapy_service')} style={{ width: 150 }}>
                     <option value="product">Product</option>
                     <option value="voucher">Voucher</option>
                     <option value="promotion">Promotion</option>
                     <option value="therapy">Therapy</option>
+                    <option value="therapy_service">Therapy service</option>
                     {/* 352: a credit package inside a promotion is never issued — the customer would pay and receive nothing. Removed from the editor until the issuing side is finished; the database refuses it too. */}
                     <option value="treatment">Treatment</option>
                   </select>
@@ -630,6 +643,11 @@ const PromotionsPage: React.FC = () => {
                     <SearchSelect style={{ flex: 1, minWidth: 180 }} placeholder="Search therapy package or SKU…"
                       value={niTherapy} onChange={setNiTherapy}
                       options={therapyPkgs.map((x: any) => ({ value: x.id, label: x.name, sublabel: x.sku, search: `${x.name} ${x.sku ?? ''}` }))} />
+                  )}
+                  {niType === 'therapy_service' && (
+                    <SearchSelect style={{ flex: 1, minWidth: 180 }} placeholder="Search therapy service…"
+                      value={niService} onChange={setNiService}
+                      options={services.map((x: any) => ({ value: x.id, label: x.name, sublabel: `${x.duration_minutes} min · S$${Number(x.standard_price).toFixed(2)}`, search: `${x.name} ${x.service_code ?? ''}` }))} />
                   )}
                   {niType === 'credit_package' && (
                     <SearchSelect style={{ flex: 1, minWidth: 180 }} placeholder="Search credit package or SKU…"
@@ -844,11 +862,12 @@ const PromotionsPage: React.FC = () => {
               <label>Add a fixed item <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>— always included</span></label>
               {itemErr && <div className="alert alert-danger" style={{ marginTop: 6 }}><span>⚠</span><div>{itemErr}</div></div>}
               <div style={{ display: 'flex', gap: 8, marginTop: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                <select value={niType} onChange={e => { setNiType(e.target.value as PromotionItemType); }} style={{ width: 130 }}>
+                <select value={niType} onChange={e => { setNiType(e.target.value as PromotionItemType | 'therapy_service'); }} style={{ width: 150 }}>
                   <option value="product">Product</option>
                   <option value="voucher">Voucher</option>
                   <option value="promotion">Promotion</option>
                   <option value="therapy">Therapy</option>
+                  <option value="therapy_service">Therapy service</option>
                   {/* 352: a credit package inside a promotion is never issued — the customer would pay and receive nothing. Removed from the editor until the issuing side is finished; the database refuses it too. */}
                   <option value="treatment">Treatment</option>
                 </select>
@@ -866,6 +885,11 @@ const PromotionsPage: React.FC = () => {
                   <SearchSelect style={{ flex: 1, minWidth: 180 }} placeholder="Search therapy package or SKU…"
                     value={niTherapy} onChange={setNiTherapy}
                     options={therapyPkgs.map((x: any) => ({ value: x.id, label: x.name, sublabel: x.sku, search: `${x.name} ${x.sku ?? ''}` }))} />
+                )}
+                {niType === 'therapy_service' && (
+                  <SearchSelect style={{ flex: 1, minWidth: 180 }} placeholder="Search therapy service…"
+                    value={niService} onChange={setNiService}
+                    options={services.map((x: any) => ({ value: x.id, label: x.name, sublabel: `${x.duration_minutes} min · S$${Number(x.standard_price).toFixed(2)}`, search: `${x.name} ${x.service_code ?? ''}` }))} />
                 )}
                 {niType === 'credit_package' && (
                   <SearchSelect style={{ flex: 1, minWidth: 180 }} placeholder="Search credit package or SKU…"

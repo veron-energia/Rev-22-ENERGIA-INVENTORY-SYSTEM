@@ -741,6 +741,7 @@ export interface PromotionItem {
   voucher_id: string | null;
   child_promotion_id: string | null;
   treatment_name: string | null;
+  therapy_service_id?: string | null;  // 574: a treatment that is a therapy service
   quantity: number;
   notes: string | null;
   created_at: string;

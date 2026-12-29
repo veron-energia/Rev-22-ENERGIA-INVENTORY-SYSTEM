@@ -48,7 +48,7 @@ type Source = { payment_id: string; method: string; wallet: boolean; remaining: 
 type Benefit = { id: string; invoice_item_id: string; customer_name?: string; customer_id?: string; store_id?: string; benefit_kind?: string; cancelled_unused_value?: number; remaining_value: number; max_refund: number; reward_voucher_id?: string };
 type Stock = { movement_id: string; product_name: string; quantity: number; resolved_quantity: number };
 type Line = { invoice_item_id: string; name: string; remaining: number; line_kind: string };
-type Options = { financial: Record<string, any>; sources: Source[]; benefits: Benefit[]; stock: Stock[]; lines: Line[]; review_required: boolean; review_notes?: string[]; therapy_sessions?: { invoice_item_id: string; name: string; used: number; unused: number; paid_value: number | null; max_refund: number | null }[] };
+type Options = { financial: Record<string, any>; sources: Source[]; benefits: Benefit[]; stock: Stock[]; lines: Line[]; review_required: boolean; review_notes?: string[]; therapy_sessions?: { invoice_item_id: string; session_id: string; service_id: string; name: string; used: number; unused: number; paid_value: number | null; max_refund: number | null }[] };
 
 /** All amounts are proposals: the locked database transaction rechecks capacity,
  * source ownership, benefit use and stock evidence before recording anything. */
@@ -410,7 +410,10 @@ export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, meth
         {Number(f?.refund_due) > 0 && options.benefits.length > 0 && <label><input type="checkbox" checked={benefitOverpayment} onChange={e => setBenefitOverpayment(e.target.checked)} /> Refund the correction overpayment from the selected unused benefits. Revoke their proportional unused value without reducing the corrected invoice charge again.</label>}
         {(options.lines || []).map(l => <div key={l.invoice_item_id}>
           {amountInput(`${l.name} (up to ${money(l.remaining)})`, lineAmounts[l.invoice_item_id], l.remaining, n => setLineAmounts(v => ({ ...v, [l.invoice_item_id]: n })))}
-          {options.therapy_sessions?.filter(s => s.invoice_item_id === l.invoice_item_id).map(s => <p key={s.invoice_item_id}>{s.used} used · {s.unused} unused session(s). {s.paid_value == null ? 'Original paid value needs review before refund.' : `Refund whole unused sessions only, up to ${money(s.max_refund)}.`}</p>)}
+          {/* 574: a promotion line has one row per therapy service, each under its own name; its refund is by amount, as for the line. */}
+          {options.therapy_sessions?.filter(s => s.invoice_item_id === l.invoice_item_id).map(s => l.line_kind === 'promotion'
+            ? <p key={s.session_id}>{s.name} · {s.used} used · {s.unused} unused session(s).</p>
+            : <p key={s.session_id}>{s.used} used · {s.unused} unused session(s). {s.paid_value == null ? 'Original paid value needs review before refund.' : `Refund whole unused sessions only, up to ${money(s.max_refund)}.`}</p>)}
           {options.benefits.filter(b => b.invoice_item_id === l.invoice_item_id).map(b => <div key={b.id}>{amountInput(
             `${b.customer_name || 'Recipient'} · ${b.reward_voucher_id ? 'unused voucher' : 'unused credit'} · up to ${money(b.max_refund)}`,
             benefitAmounts[b.id], b.max_refund, n => setBenefitAmounts(v => ({ ...v, [b.id]: n })))}</div>)}
