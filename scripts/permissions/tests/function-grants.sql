@@ -125,6 +125,8 @@ declare
                              -- call it; the page reads exchange_credit_preview, which checks who asks),
                              -- and what a bundle holds besides products, for its split
                              'exchange_credit_value','promotion_non_product_value',
+                             -- 574: the therapy services a promotion line gives (the session grant reads it)
+                             'promotion_line_therapy_services',
                              -- 455: one exchange of several items, plain lines and items of
                              -- bundles in any mix (the page reaches it through
                              -- create_exchange_with_details('items', ...), which checks who asks)

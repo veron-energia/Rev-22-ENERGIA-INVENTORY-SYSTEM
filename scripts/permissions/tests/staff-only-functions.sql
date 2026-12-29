@@ -349,7 +349,7 @@ declare
       'activate_purchased_therapy(uuid,date,text,text,text,boolean)',
       'add_consultant_note(uuid,uuid,text,text,text,text,jsonb)',
       'add_legacy_credit(uuid,text,numeric,date,uuid,text,text,date,uuid)',
-      'add_promotion_item(uuid,promotion_item_type,uuid,uuid,uuid,text,integer,text,uuid,uuid)',
+      'add_promotion_item(uuid,promotion_item_type,uuid,uuid,uuid,text,integer,text,uuid,uuid,uuid)',
       'adjust_customer_credit(uuid,text,text,numeric,text,text,date,text,uuid,uuid)',
       'affiliate_admin_directory()', 'affiliate_pending_claims()', 'affiliate_rejected_claims()',
       'apply_line_foc(uuid,integer,uuid,text)',
