@@ -127,6 +127,10 @@ declare
                              'exchange_credit_value','promotion_non_product_value',
                              -- 574: the therapy services a promotion line gives (the session grant reads it)
                              'promotion_line_therapy_services',
+                             -- 575: a product whose sale goes to the company: its months (the trigger), and what
+                             -- Sales by Service Staff reads through invoice_staff_sales_ledger
+                             'trg_product_sale_to_company_month','product_sale_to_company_in','promotion_company_value',
+                             'company_sale_lines',
                              -- 455: one exchange of several items, plain lines and items of
                              -- bundles in any mix (the page reaches it through
                              -- create_exchange_with_details('items', ...), which checks who asks)
