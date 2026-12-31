@@ -6,9 +6,8 @@
 --    invoices like which is FOC, which is unpaid, which is partially paid, which is paid and which is paid or redeem using credit."
 --
 -- THE RULE (the pages put the labels on; the database gives them the two figures and the two buttons)
---   credit = what an invoice holds from payments by a wallet-credit method, money = what it holds from its other payments, both net
---   of correction reversals and of what was refunded of them (a refund off the side of the payment it gives back), so that
---   credit + money = the paid amount the list shows (invoice_credit_money, the one place this is worked out).
+--   credit = the money value of an invoice's payments by a wallet-credit method, money = its other payments, both net of correction
+--   reversals; refunds are not looked at, so credit + money - refunds = paid_amount (invoice_credit_money, the one rule).
 --   Labels: unpaid "Unpaid"; partially_paid "Partially Paid", plus "Redeem Products" when credit > 0; paid with credit > 0 and no money
 --   "Redeem Products" alone; paid with both "Paid" + "Redeem Products"; paid without credit "Paid"; completed_foc "FOC"; the others as today.
 --
@@ -40,7 +39,7 @@ declare
   v_fp text;
 begin
   if to_regprocedure('public.invoice_credit_money(uuid[])') is not null
-     or exists (select 1 from public.payment_methods where left(name, 18) = 'Redeem Products — ') then
+     or exists (select 1 from public.payment_methods where left(name, 18) = 'Redeem Products — ' and is_system and is_wallet_credit) then
     raise exception '576 (or a part of it) is in already. Nothing was changed.'; end if;
   if (select name from supabase_migrations.schema_migrations order by version desc limit 1) is distinct from c_head then
     raise exception '576: the newest migration is not %. Nothing was changed.', c_head; end if;
@@ -66,26 +65,20 @@ CREATE OR REPLACE FUNCTION public.invoice_credit_money(p_invoice_ids uuid[])
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  -- 576 (the Owner, 31 Dec 2026): THE rule for "paid with credit" and "paid with money", in one place.
-  -- credit = what the invoice holds from payments by a wallet-credit method (payment_methods.is_wallet_credit), money = what
-  -- it holds from its other payments: each payment less its correction reversal (a reversal carries the method of the payment
-  -- it reverses) and less what was refunded of it (a refund comes off the side of the payment it gives back; one naming no
-  -- payment, off money). So credit_paid + money_paid = invoice_net_received = the paid amount the list shows. No payment: no row.
-  select x.invoice_id,
-         coalesce(sum(x.amount) filter (where x.credit), 0),
-         coalesce(sum(x.amount) filter (where not x.credit), 0)
-    from (select ip.invoice_id, case when ip.entry_kind = 'correction_reversal' then -ip.amount else ip.amount end as amount,
-                 coalesce(pm.is_wallet_credit, false) as credit
-            from public.invoice_payments ip
-            left join public.payment_methods pm on pm.id = ip.payment_method_id
-           where ip.invoice_id = any (p_invoice_ids)
-          union all
-          select r.invoice_id, -r.amount, coalesce(pm.is_wallet_credit, false)
-            from public.invoice_refunds r
-            left join public.invoice_payments ip on ip.id = r.payment_id
-            left join public.payment_methods pm on pm.id = ip.payment_method_id
-           where r.invoice_id = any (p_invoice_ids)) x
-   group by x.invoice_id
+  -- 576 (the Owner, 31 Dec 2026): THE rule for "paid with credit" and "paid with money", in one place: how the
+  -- invoice was paid, from its payments alone, as the opened invoice works it out. credit = its payments by a
+  -- wallet-credit method (payment_methods.is_wallet_credit), money = its other payments, each net of correction
+  -- reversals (a reversal carries the method of the payment it reverses). Refunds are not looked at, so
+  -- credit_paid + money_paid - the invoice's refunds = invoice_net_received. No payment: no row.
+  select ip.invoice_id,
+         coalesce(sum(case when ip.entry_kind = 'correction_reversal' then -ip.amount else ip.amount end)
+                    filter (where coalesce(pm.is_wallet_credit, false)), 0),
+         coalesce(sum(case when ip.entry_kind = 'correction_reversal' then -ip.amount else ip.amount end)
+                    filter (where not coalesce(pm.is_wallet_credit, false)), 0)
+    from public.invoice_payments ip
+    left join public.payment_methods pm on pm.id = ip.payment_method_id
+   where ip.invoice_id = any (p_invoice_ids)
+   group by ip.invoice_id
 $function$;
 revoke all on function public.invoice_credit_money(uuid[]) from public, anon, authenticated;
 grant execute on function public.invoice_credit_money(uuid[]) to service_role;
@@ -330,17 +323,31 @@ AS $function$
 $function$
 ;
 
--- 4. "Wallet — X" becomes "Redeem Products — X": the lock is off for this one statement only.
+-- 4. "Wallet — X" becomes "Redeem Products — X", each exact old name to its exact new name, system wallet methods only. Only the
+--    lock protect_system_payment_methods (443's text) is off, for this one statement; payment_method_wallet_locked (532) stays on
+--    (it acts for the app's logins only). Nine rows exactly, or nothing.
+do $names576$
+declare c_names constant text[] := array['Bonus Credit', 'Credit Package Bonus', 'Credit Package Paid', 'Exchange Credit', 'Legacy Credit', 'Paid Credit', 'Premium Bundle Bonus', 'Premium Bundle Paid', 'Promotional/FOC Credit'];
+begin
+  if exists (select 1 from public.payment_methods where deleted_at is null and lower(btrim(name)) = any (array(select lower('Redeem Products — ' || n) from unnest(c_names) n))) then
+    raise exception '576: a live payment method has one of the new names already. Nothing was changed.'; end if;
+end $names576$;
 alter table public.payment_methods disable trigger protect_system_payment_methods;
-update public.payment_methods set name = 'Redeem Products — ' || substr(name, 10)
- where left(name, 9) = 'Wallet — ' and is_system and is_wallet_credit;
+do $rename576$
+declare c_names constant text[] := array['Bonus Credit', 'Credit Package Bonus', 'Credit Package Paid', 'Exchange Credit', 'Legacy Credit', 'Paid Credit', 'Premium Bundle Bonus', 'Premium Bundle Paid', 'Promotional/FOC Credit']; v_n int;
+begin
+  update public.payment_methods m set name = 'Redeem Products — ' || x.n
+    from unnest(c_names) x(n) where m.name = 'Wallet — ' || x.n and m.is_system and m.is_wallet_credit;
+  get diagnostics v_n = row_count;
+  if v_n <> 9 then raise exception '576: % rows renamed, not nine. Nothing was changed.', v_n; end if;
+end $rename576$;
 alter table public.payment_methods enable trigger protect_system_payment_methods;
 
 -- 5. Everything as tested.
 do $after576$
 declare
   c_after constant text[] := array[  -- function, rights, md5 of pg_get_functiondef
-    'invoice_credit_money(uuid[])', 'postgres=X/postgres,service_role=X/postgres', '70ca261d1d97dbc5647e28901eeb9a64',
+    'invoice_credit_money(uuid[])', 'postgres=X/postgres,service_role=X/postgres', '0b6a76bb1f46716e128535ed7355c54e',
     'invoice_list_page(text,text,text,date,date,uuid,text,text,integer,integer)', 'authenticated=X/postgres,postgres=X/postgres,service_role=X/postgres', '1eeed854be4ffac30fb5c205b2e77064',
     'customer_purchase_timeline(uuid)', 'authenticated=X/postgres,postgres=X/postgres,service_role=X/postgres', 'a90d2c9d519651b8774268cc24f5cb75'];
   c_names constant text[] := array['Bonus Credit', 'Credit Package Bonus', 'Credit Package Paid', 'Exchange Credit', 'Legacy Credit', 'Paid Credit', 'Premium Bundle Bonus', 'Premium Bundle Paid', 'Promotional/FOC Credit'];
@@ -357,8 +364,8 @@ begin
        is distinct from (select array_agg(n order by n collate "C") from unnest(c_names) n)
      or exists (select 1 from public.payment_methods where name ilike 'wallet —%') then
     raise exception '576: the nine names are not as they should be. Nothing was changed.'; end if;
-  if (select tgenabled from pg_trigger where tgrelid = 'public.payment_methods'::regclass and tgname = 'protect_system_payment_methods') <> 'O' then
-    raise exception '576: the lock on the system payment methods is not on. Nothing was changed.'; end if;
+  if (select md5(string_agg(t.tgname || ' ' || md5(pg_get_functiondef(t.tgfoid)) || ' ' || md5(pg_get_triggerdef(t.oid)) || ' ' || t.tgenabled::text, ',' order by t.tgname)) from pg_trigger t where t.tgrelid = 'public.payment_methods'::regclass and not t.tgisinternal) is distinct from '5fb162c7e8977b133df89bfeec7689a7' then
+    raise exception '576: the triggers of payment_methods (both locks) are not as before and on. Nothing was changed.'; end if;
 end $after576$;
 
 notify pgrst, 'reload schema';

@@ -272,20 +272,22 @@ select pg_temp.check(
   is not distinct from (select array_agg(r->>'id' order by n) from jsonb_array_elements(pg_temp.list(pg_temp.fx(w), s, null, null, 'total', 'asc', 35, 0)->'rows') with ordinality a(r, n)),
   'A12 ' || s || ' as ' || w || ': page after page, the same rows in the same order')
   from (values ('paid_money'), ('redeem_products')) a(s), (values ('own'), ('s2')) b(w);
--- credit + money = the paid amount the list shows, on every row the Owner sees (the copy's own refunds and corrections too),
--- and on every row of every customer's page
+-- credit + money - the invoice's refunds = the paid amount the list shows, on every row the Owner sees (the copy's own refunds and
+-- corrections too), and on every row of every customer's page
 select pg_temp.check(
   (select count(*) from generate_series(0, (select count(*) from invoices) / 200) o, jsonb_array_elements(pg_temp.list(pg_temp.fx('own'), null, null, null, 'created_at', 'desc', 200, (o * 200)::int)->'rows') r
-    where (r->>'credit_paid')::numeric + (r->>'money_paid')::numeric is distinct from (r->>'paid_amount')::numeric) = 0
+    where (r->>'credit_paid')::numeric + (r->>'money_paid')::numeric - coalesce((select sum(amount) from invoice_refunds f where f.invoice_id = (r->>'id')::uuid), 0)
+          is distinct from (r->>'paid_amount')::numeric) = 0
   and (select count(*) from generate_series(0, (select count(*) from invoices) / 200) o, jsonb_array_elements(pg_temp.list(pg_temp.fx('own'), null, null, null, 'created_at', 'desc', 200, (o * 200)::int)->'rows') r)
       = (select count(*) from invoices i where i.deleted_at is null),
-  'A13 every invoice in the list (' || (select count(*) from invoices where deleted_at is null) || ', ' || (select count(distinct invoice_id) from invoice_refunds) || ' with refunds): credit + money = paid');
+  'A13 every invoice in the list (' || (select count(*) from invoices where deleted_at is null) || ', ' || (select count(distinct invoice_id) from invoice_refunds) || ' with refunds): credit + money - refunds = paid');
 select pg_temp.check(
   (select count(*) from (select distinct customer_id from invoices where customer_id is not null and deleted_at is null) c,
           jsonb_array_elements(public.customer_purchase_timeline(c.customer_id)) r
-    where (r->>'credit_paid')::numeric + (r->>'money_paid')::numeric is distinct from coalesce((r->>'paid')::numeric, 0)) = 0,
-  'A14 every customer''s page: credit + money = paid');
--- a refund of a payment comes off its own side
+    where (r->>'credit_paid')::numeric + (r->>'money_paid')::numeric - coalesce((select sum(amount) from invoice_refunds f where f.invoice_id = (r->>'invoice_id')::uuid), 0)
+          is distinct from coalesce((r->>'paid')::numeric, 0)) = 0,
+  'A14 every customer''s page: credit + money - refunds = paid');
+-- refunds are not looked at: the figures say how the invoice was paid
 savepoint r;
 do $$
 declare inv uuid := pg_temp.fx('MIX'); p uuid;
@@ -293,9 +295,9 @@ begin
   p := (select id from invoice_payments where invoice_id = inv and payment_method_id = pg_temp.fx('credit'));
   insert into invoice_refunds(invoice_id, amount, payment_id, kind, reason) values (inv, 25, p, 'partial', 'X576 refund of credit');
   insert into invoice_refunds(invoice_id, amount, payment_id, kind, reason) values (inv, 10, null, 'partial', 'X576 refund naming no payment');
-  perform pg_temp.check((select (credit_paid, money_paid) = (35::numeric, 30::numeric) from invoice_credit_money(array[inv]))
-                        and (select credit_paid + money_paid from invoice_credit_money(array[inv])) = invoice_net_received(inv),
-    'A15 a refund of 25 of the credit payment and 10 naming no payment: credit 60-25, money 40-10, the sum = invoice_net_received');
+  perform pg_temp.check((select (credit_paid, money_paid) = (60::numeric, 40::numeric) from invoice_credit_money(array[inv]))
+                        and (select credit_paid + money_paid - 35 from invoice_credit_money(array[inv])) = invoice_net_received(inv),
+    'A15 a refund of 25 of the credit payment and 10 naming no payment: credit 60, money 40 as paid; the sum less the 35 = invoice_net_received');
 end $$;
 rollback to savepoint r;
 -- the counts, for the report

@@ -239,8 +239,14 @@ $function$
 drop function public.invoice_credit_money(uuid[]);
 
 alter table public.payment_methods disable trigger protect_system_payment_methods;
-update public.payment_methods set name = 'Wallet — ' || substr(name, 19)
- where left(name, 18) = 'Redeem Products — ' and is_system and is_wallet_credit;
+do $rename576$
+declare c_names constant text[] := array['Bonus Credit', 'Credit Package Bonus', 'Credit Package Paid', 'Exchange Credit', 'Legacy Credit', 'Paid Credit', 'Premium Bundle Bonus', 'Premium Bundle Paid', 'Promotional/FOC Credit']; v_n int;
+begin
+  update public.payment_methods m set name = 'Wallet — ' || x.n
+    from unnest(c_names) x(n) where m.name = 'Redeem Products — ' || x.n and m.is_system and m.is_wallet_credit;
+  get diagnostics v_n = row_count;
+  if v_n <> 9 then raise exception 'undo-576: % rows renamed, not nine. Nothing was changed.', v_n; end if;
+end $rename576$;
 alter table public.payment_methods enable trigger protect_system_payment_methods;
 
 do $undone576$
@@ -252,7 +258,7 @@ begin
     from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f';
   if v_fp is distinct from c_fp then
     raise exception 'undo-576: the functions are not as before 576 (% instead of %). Nothing was changed.', v_fp, c_fp; end if;
-  if (select tgenabled from pg_trigger where tgrelid = 'public.payment_methods'::regclass and tgname = 'protect_system_payment_methods') <> 'O'
+  if (select md5(string_agg(t.tgname || ' ' || md5(pg_get_functiondef(t.tgfoid)) || ' ' || md5(pg_get_triggerdef(t.oid)) || ' ' || t.tgenabled::text, ',' order by t.tgname)) from pg_trigger t where t.tgrelid = 'public.payment_methods'::regclass and not t.tgisinternal) is distinct from '5fb162c7e8977b133df89bfeec7689a7'
      or exists (select 1 from public.payment_methods where left(name, 18) = 'Redeem Products — ') then
     raise exception 'undo-576: the names or the lock are not as before. Nothing was changed.'; end if;
 end $undone576$;
