@@ -1,4 +1,4 @@
-// Promotions asks for the seven lists it opens with together (571). The therapy
+// Promotions asks for the eight lists it opens with together (571; the eighth, therapy_services, since 574). The therapy
 // and the credit packages were asked for one after the other, once the first
 // five lists were in. The page's own code, on a made-up database; everything
 // here is invented.
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { setupDom, bundle, driver } from '../../ui/page-harness.mjs';
 import { road } from '../../ui/road.mjs';
 
-const LISTS = ['promotions', 'products', 'vouchers', 'stores', 'promotion_items', 'unlimited_therapy_packages', 'credit_packages'];
+const LISTS = ['promotions', 'products', 'vouchers', 'stores', 'promotion_items', 'unlimited_therapy_packages', 'credit_packages', 'therapy_services'];
 const live = { is_active: true, deleted_at: null };
 const promotion = (id, name, over) => ({ id, name, code: id.toUpperCase(), promo_type: 'bundle', fixed_price: 100, start_date: null, end_date: null,
   description: null, terms: null, created_at: '2026-09-01T00:00:00Z', ...live, ...over });
@@ -60,17 +60,17 @@ async function parts(db) {
   return ['Fixture Therapy B', 'Fixture Credit A', '✨ Therapy', '💳 Credit package'].filter(words => dialog().textContent.includes(words));
 }
 
-test('the seven lists go out together, and nothing is shown before all of them are in', async () => {
+test('the eight lists go out together, and nothing is shown before all of them are in', async () => {
   const db = await open();
   assert.deepEqual(db.out().sort(), [...LISTS].sort());
   for (const name of LISTS.slice(0, -1)) db.answer(name);
   await tick();
-  assert.deepEqual([names(), db.out()], [[], ['credit_packages']]);
+  assert.deepEqual([names(), db.out()], [[], [LISTS.at(-1)]]);
   await db.settle(tick);
   assert.deepEqual([names(), db.rounds.length], [['Fixture New', 'Fixture Old'], 1]);
 });
 
-test('Refresh asks for the same seven in one round', async () => {
+test('Refresh asks for the same eight in one round', async () => {
   const db = await open(); await db.settle(tick);
   db.forget();
   await d.click(d.button('Refresh')); await db.settle(tick);
