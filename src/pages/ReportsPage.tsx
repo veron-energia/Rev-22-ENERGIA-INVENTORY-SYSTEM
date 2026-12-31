@@ -552,12 +552,23 @@ const ReportsPage: React.FC = () => {
   }, [paid, staffNameById]);
 
   // Sales by service staff: one row per person from report_sales_by_service_staff.
-  const salesByServiceStaff: any[] = useMemo(() => ((staffSales?.rows as any[]) ?? []).map(r => ({
-    name: r.staff_name ?? '—', is_active: r.is_active !== false,
-    invoices: Number(r.invoices_served), shared: Number(r.shared_sales),
-    as_creator: Number(r.credited_as_creator), moved_in: Number(r.backfilled_in),
-    fullTotal: Number(r.receipts_on_invoices_served),
-  })), [staffSales]);
+  // 575 (the Owner, 30 Dec 2026): sales of products whose sale goes to the company are one "Company" row,
+  // shown only when the answer has a company amount other than 0.
+  const companySales = Number(staffSales?.company_total ?? 0);
+  const salesByServiceStaff: any[] = useMemo(() => {
+    const rows = ((staffSales?.rows as any[]) ?? []).map(r => ({
+      name: r.staff_name ?? '—', is_active: r.is_active !== false,
+      invoices: Number(r.invoices_served), shared: Number(r.shared_sales),
+      as_creator: Number(r.credited_as_creator), moved_in: Number(r.backfilled_in),
+      fullTotal: Number(r.receipts_on_invoices_served),
+    }));
+    const co = staffSales?.company;
+    if (co && Number.isFinite(companySales) && companySales !== 0) rows.push({
+      name: 'Company', is_active: true, invoices: Number(co.invoices_served ?? 0), shared: companySales,
+      as_creator: 0, moved_in: Number(co.backfilled_in ?? 0), fullTotal: Number(co.receipts_on_invoices_served ?? 0),
+    });
+    return rows;
+  }, [staffSales, companySales]);
 
   const totalRevenue = useMemo(() => paid.reduce((s, i) => s + Number(i.total_amount), 0), [paid]);
 
@@ -1081,6 +1092,7 @@ const ReportsPage: React.FC = () => {
                         <div>
                           Revenue <strong>{money(revenue)}</strong>
                           {lateFees !== 0 && <> − rental late fees, credited to no one <strong>{money(lateFees)}</strong></>}
+                          {Number.isFinite(companySales) && companySales !== 0 && <span data-testid="company-sales"> − Company <strong>{money(companySales)}</strong></span>}
                           {movedIn !== 0 &&<> + earlier part payments credited to this period <strong>{money(movedIn)}</strong></>}
                           {movedOut !== 0 && <> − part payments credited to a later period <strong>{money(movedOut)}</strong></>}
                           {' '}= staff total <strong>{money(staffTotal)}</strong>

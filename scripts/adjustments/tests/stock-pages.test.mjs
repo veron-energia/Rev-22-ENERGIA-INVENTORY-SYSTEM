@@ -909,6 +909,56 @@ test('Products (553): the Owner has the type and the switch, and no note', async
   assert.equal(ownerNote(), null);
 });
 
+// 575 (the Owner, 30 Dec 2026): "Sale goes to the company", on every product type, the Owner's alone.
+const companyBox = () => modal().querySelector('input[data-testid="sale-to-company"]');
+const toCompany = b => { b.fx.products.find(p => p.id === 'p-mat').sale_to_company = true; };
+test('Products (575): a product whose sale goes to the company shows a Company badge; others none', async () => {
+  await mount(P.ProductsPage, 'manager', toCompany);
+  const badge = row('Fixture Mat').querySelector('[data-testid="sale-to-company-badge"]');
+  assert.equal(badge?.textContent ?? null, 'Company', 'the ticked product carries the badge');
+  assert.equal(!!row('Fixture Lamp').querySelector('[data-testid="sale-to-company-badge"]'), false, 'an ordinary product has none');
+});
+
+test('Products (575): the Owner ticks it on a product and on a service; it is sent; the hint says the invoice\'s date counts', async () => {
+  await mount(P.ProductsPage, 'owner');
+  await click(row('Fixture Mat').querySelector('button[title="Edit"]'));
+  assert.equal(companyBox().checked, false, 'it opens unticked');
+  assert.equal(companyBox().disabled, false, 'the Owner may tick it');
+  assert.ok(companyBox().parentElement.textContent.includes('Sale goes to the company'));
+  assert.equal(modal().querySelector('[data-testid="sale-to-company-hint"]').textContent.trim(),
+    'Not shared among the staff under Served by. Counts for invoices dated from the 1st of the month you tick it.');
+  await tick_box(companyBox());
+  await click(button('Save Changes', modal()));
+  assert.equal(callsOf('save_product')[0].args.p_fields.sale_to_company, true, 'ticked, it is sent');
+  await mount(P.ProductsPage, 'owner');
+  await click(button('Service'));
+  await click(row('Fixture Delivery').querySelector('button[title="Edit"]'));
+  assert.equal(!!companyBox(), true, 'offered on a service too');
+  await setValue(typeSelect(), 'no_commission');
+  assert.equal(!!companyBox(), true, 'and on a No-commission type');
+  await mount(P.ProductsPage, 'owner');
+  await click(buttonWith('Add Product'));
+  assert.equal(companyBox().checked, false, 'a new product starts unticked');
+});
+
+test('Products (575): a Manager, an Inventory Manager and Staff see it locked and send it as it is, on a product and a new one', async () => {
+  for (const who of ['manager', 'inventory_manager']) {
+    await mount(P.ProductsPage, who, toCompany);
+    await click(row('Fixture Mat').querySelector('button[title="Edit"]'));
+    assert.equal(companyBox().disabled, true, `${who}: locked`);
+    assert.equal(companyBox().checked, true, `${who}: shows what is saved`);
+    await setValue(modal().querySelector('input'), 'Fixture Mat renamed');
+    await click(button('Save Changes', modal()));
+    assert.equal(callsOf('save_product')[0].args.p_fields.sale_to_company, true, `${who}: sent as it is`);
+    await mount(P.ProductsPage, who);
+    await click(buttonWith('Add Product'));
+    assert.equal(companyBox().disabled, true, `${who}: locked on a new product`);
+    assert.equal(companyBox().checked, false, `${who}: and off`);
+  }
+  await mount(P.ProductsPage, 'staff', toCompany);
+  assert.equal(!!document.querySelector('button[title="Edit"]'), false, 'Staff edit no product');
+});
+
 test('Products: an Admin sees the badge and changes nothing', async () => {
   await mount(P.ProductsPage, 'admin', switched);
   assert.ok(row('Fixture Lamp').querySelector('[data-testid="no-affiliate-commission-badge"]'));

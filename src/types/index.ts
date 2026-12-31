@@ -83,6 +83,9 @@ export interface Product {
    *  no Tier 1 or Tier 2 commission on new sales; its type, stock and everything else stay. Missing
    *  (undefined) before 551 is in. */
   no_affiliate_commission?: boolean;
+  /** 575 (the Owner, 30 Dec 2026): "Sale goes to the company": its sales are one Company row in Sales by Service Staff, not
+   *  shared among the staff under Served by. Missing (undefined) before 575 is in. */
+  sale_to_company?: boolean;
   brand_id: string | null;
   is_active: boolean;
   deleted_at: string | null;

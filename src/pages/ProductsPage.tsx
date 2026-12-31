@@ -19,6 +19,8 @@ interface FormState {
   is_active: boolean;
   /** 551: No commission for affiliates (own and third-party products only). */
   no_affiliate_commission: boolean;
+  /** 575: "Sale goes to the company" (every product type; Owner only). */
+  sale_to_company: boolean;
   brand_id: string; categoryIds: string[]; supplierIds: string[];
 }
 
@@ -30,6 +32,7 @@ const blank = (p?: Product): FormState => ({
   default_cost_price: p?.default_cost_price != null && Number(p.default_cost_price) !== 0 ? String(p.default_cost_price) : '',
   is_active: p?.is_active ?? true,
   no_affiliate_commission: p?.no_affiliate_commission === true,
+  sale_to_company: p?.sale_to_company === true,
   brand_id: p?.brand_id ?? '', categoryIds: [], supplierIds: [],
 });
 
@@ -139,6 +142,8 @@ const ProductsPage: React.FC = () => {
         default_cost_price: cost, is_active: form.is_active,
         // 551: a No-commission product earns none already, so the switch is off for it.
         no_affiliate_commission: form.product_type !== 'no_commission' && form.no_affiliate_commission,
+        // 575: the Owner's alone; sent as it is by anybody else (the database refuses a change).
+        sale_to_company: form.sale_to_company,
       },
       p_category_ids: form.categoryIds,
       p_supplier_ids: form.supplierIds,
@@ -365,6 +370,10 @@ const ProductsPage: React.FC = () => {
                         <span data-testid="no-affiliate-commission-badge" className="badge badge-muted" style={{ marginLeft: 4 }}
                           title="No commission for affiliates: affiliates earn no commission on new sales of this product.">No commission</span>
                       )}
+                      {p.sale_to_company && (
+                        <span data-testid="sale-to-company-badge" className="badge badge-muted" style={{ marginLeft: 4 }}
+                          title="Sale goes to the company">Company</span>
+                      )}
                     </td>
                     <td>
                       {(() => {
@@ -491,6 +500,17 @@ const ProductsPage: React.FC = () => {
                 </div>
               </div>
             )}
+            {/* 575 (the Owner, 30 Dec 2026): every product type; the Owner's alone. */}
+            <div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" data-testid="sale-to-company" checked={form.sale_to_company} disabled={!ownsCommission}
+                  onChange={e => setForm(f => ({ ...f, sale_to_company: e.target.checked }))} style={{ width: 'auto' }} />
+                <span style={{ fontSize: 13 }}>Sale goes to the company</span>
+              </label>
+              <div data-testid="sale-to-company-hint" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4, marginLeft: 24 }}>
+                Not shared among the staff under Served by. Counts for invoices dated from the 1st of the month you tick it.
+              </div>
+            </div>
             {!ownsCommission && (!!editId || form.product_type !== 'no_commission') && (
               <div data-testid="commission-owner-only-note" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                 Only the Owner can change commission settings.

@@ -248,10 +248,13 @@ function createBackend(fx) {
       const revenue = ev.reduce((s, e) => s + e.amount, 0);
       // 396: rental late fees are in revenue and credited to no member of staff.
       const late = fx.staffLateFees ?? 0;
-      return { revenue, backfill_in: 0, backfill_out: 0, staff_total: revenue - late, late_fees_not_credited: late,
+      // 575: the company's part, present only when it is in the answer
+      const co = fx.staffCompany ?? 0;
+      return { revenue, backfill_in: 0, backfill_out: 0, staff_total: revenue - late - co, late_fees_not_credited: late,
         credited_as_creator: 0, wallet_credit_not_counted: 0, difference: 0,
         rows: [{ staff_id: 'u-1', staff_name: 'Staff One', is_active: true, invoices_served: new Set(ev.map(e => e.invoice_id)).size,
-          shared_sales: revenue - late, receipts_on_invoices_served: revenue - late, credited_as_creator: 0, backfilled_in: 0 }] };
+          shared_sales: revenue - late - co, receipts_on_invoices_served: revenue - late, credited_as_creator: 0, backfilled_in: 0 }],
+        ...(fx.staffCompanyKeys ? { company_total: co, company: { invoices_served: 2, shared_sales: co, backfilled_in: 0, receipts_on_invoices_served: 260 } } : {}) };
     },
     report_pricing: () => [{ invoice_id: 'inv-01', invoice_no: 'INV-2026-0001', paid_date: '2026-08-05', store_name: 'North Store', customer_name: 'Customer 01',
       line_kind: 'product', item_name: 'Product Alpha', quantity: 2, unit_price: 100 }],
@@ -843,6 +846,29 @@ test('396: Sales by Service Staff counts rental late fees in revenue, credits th
   assert.match(t, /Revenue S\$2260\.00 − rental late fees, credited to no one S\$36\.00 = staff total S\$2224\.00/);
   assert.ok(!/Press Refresh/.test(t), 'no "press Refresh" warning: revenue equals the headline');
   assert.ok(!/away from revenue/.test(t), 'no difference alert');
+  assert.deepEqual(globalThis.__renderErrors, []);
+});
+
+test('575: a Company row for sales that go to the company, in the sum line, the table and the export; nothing while it is 0 or absent', async () => {
+  const fx = makeFixture();
+  fx.staffCompany = 160; fx.staffCompanyKeys = true;
+  await mount({ fixture: fx });
+  await selectTab('Sales by Service Staff');
+  const t = text();
+  assert.match(t, /Revenue S\$2260\.00 − Company S\$160\.00 = staff total S\$2100\.00/);
+  assert.ok(!/away from revenue/.test(t), 'no difference alert');
+  const company = dataRows(0).find(r => r[0] === 'Company');
+  assert.ok(company, 'one Company row in the table');
+  assert.ok(company.join('|').includes('160.00') && company.join('|').includes('260.00'), 'with its sales and its invoices\' receipts');
+  const exported = await exportWith(pageExport());
+  assert.ok(exported.sheet.ws.body.some(r => Object.values(r).includes('Company')), 'and in the export');
+  for (const [co, keys] of [[0, true], [0, false]]) {
+    const f2 = makeFixture(); f2.staffCompany = co; f2.staffCompanyKeys = keys;
+    await mount({ fixture: f2 });
+    await selectTab('Sales by Service Staff');
+    assert.equal(!!document.querySelector('[data-testid="company-sales"]'), false, `no Company in the sum line (keys ${keys})`);
+    assert.equal(dataRows(0).some(r => r[0] === 'Company'), false, `no Company row (keys ${keys})`);
+  }
   assert.deepEqual(globalThis.__renderErrors, []);
 });
 
