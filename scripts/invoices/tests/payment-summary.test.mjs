@@ -49,19 +49,19 @@ test('the Total is the money taken; wallet credit is after it, marked, with its 
     { pay_date: '2026-09-03', payment_method_id: 'm-cash', method_name: 'Cash', amount: '-10.10' }, // a correction reversal
   ];
   const { headers, body, moneyTaken, walletUsed } = buildPaymentSummary({ methods, rows, from: '2026-09-01', to: '2026-09-04' });
-  assert.deepEqual(headers, ['Date', 'Cash', 'NETS', 'Total', 'Legacy Credit (wallet credit)', 'Paid Credit (wallet credit)',
+  assert.deepEqual(headers, ['Date', 'Cash', 'NETS', 'Total', 'Legacy Credit (Redeem Products)', 'Paid Credit (Redeem Products)',
     WALLET_TOTAL_HEADER]);
-  assert.equal(WALLET_TOTAL_HEADER, 'Wallet credit used (not money taken)');
+  assert.equal(WALLET_TOTAL_HEADER, 'Redeem Products used (not money taken)');
   assert.deepEqual(body.map(r => r.Date), ['01/09/2026', '02/09/2026', '03/09/2026', '04/09/2026', 'TOTAL'],
     'every day, written day first, then the total row');
-  assert.deepEqual(body[0], { Date: '01/09/2026', Cash: 100.1, NETS: 0, Total: 100.1, 'Legacy Credit (wallet credit)': 0,
-    'Paid Credit (wallet credit)': 50, [WALLET_TOTAL_HEADER]: 50 });
-  assert.deepEqual(body[1], { Date: '02/09/2026', Cash: 0, NETS: 0, Total: 0, 'Legacy Credit (wallet credit)': 0,
-    'Paid Credit (wallet credit)': 0, [WALLET_TOTAL_HEADER]: 0 }, 'a day with no takings is a row of zeroes');
-  assert.deepEqual(body[2], { Date: '03/09/2026', Cash: -10.1, NETS: 20.2, Total: 10.1, 'Legacy Credit (wallet credit)': 5,
-    'Paid Credit (wallet credit)': 0, [WALLET_TOTAL_HEADER]: 5 });
-  assert.deepEqual(body.at(-1), { Date: 'TOTAL', Cash: 90, NETS: 20.2, Total: 110.2, 'Legacy Credit (wallet credit)': 5,
-    'Paid Credit (wallet credit)': 50, [WALLET_TOTAL_HEADER]: 55 });
+  assert.deepEqual(body[0], { Date: '01/09/2026', Cash: 100.1, NETS: 0, Total: 100.1, 'Legacy Credit (Redeem Products)': 0,
+    'Paid Credit (Redeem Products)': 50, [WALLET_TOTAL_HEADER]: 50 });
+  assert.deepEqual(body[1], { Date: '02/09/2026', Cash: 0, NETS: 0, Total: 0, 'Legacy Credit (Redeem Products)': 0,
+    'Paid Credit (Redeem Products)': 0, [WALLET_TOTAL_HEADER]: 0 }, 'a day with no takings is a row of zeroes');
+  assert.deepEqual(body[2], { Date: '03/09/2026', Cash: -10.1, NETS: 20.2, Total: 10.1, 'Legacy Credit (Redeem Products)': 5,
+    'Paid Credit (Redeem Products)': 0, [WALLET_TOTAL_HEADER]: 5 });
+  assert.deepEqual(body.at(-1), { Date: 'TOTAL', Cash: 90, NETS: 20.2, Total: 110.2, 'Legacy Credit (Redeem Products)': 5,
+    'Paid Credit (Redeem Products)': 50, [WALLET_TOTAL_HEADER]: 55 });
   assert.equal(moneyTaken, 110.2);
   assert.equal(walletUsed, 55);
 });
@@ -166,9 +166,9 @@ test('REPORTS-3: the sheet has the money taken, then the wallet credit, and a ro
   await click(button('Export Excel')); await tick();
   const exported = globalThis.__exports.at(-1);
   assert.ok(exported, 'a sheet is written');
-  assert.deepEqual(exported.sheet.ws.header, ['Date', 'Cash', 'Total', 'Paid Credit (wallet credit)', WALLET_TOTAL_HEADER]);
+  assert.deepEqual(exported.sheet.ws.header, ['Date', 'Cash', 'Total', 'Paid Credit (Redeem Products)', WALLET_TOTAL_HEADER]);
   assert.equal(exported.sheet.ws.body.length, 11, 'ten days and the total row');
-  assert.deepEqual(exported.sheet.ws.body.at(-1), { Date: 'TOTAL', Cash: 100, Total: 100, 'Paid Credit (wallet credit)': 40, [WALLET_TOTAL_HEADER]: 40 });
+  assert.deepEqual(exported.sheet.ws.body.at(-1), { Date: 'TOTAL', Cash: 100, Total: 100, 'Paid Credit (Redeem Products)': 40, [WALLET_TOTAL_HEADER]: 40 });
   assert.equal(exported.filename, 'daily-payments-all-stores-2026-10-01-to-2026-10-10.xlsx');
   const note = document.body.textContent;
   assert.ok(!note.includes('Days with no takings are included as zeroes, so a gap'), 'the old note is gone');
@@ -178,7 +178,7 @@ test('REPORTS-3: the dialog says what the sheet holds', async () => {
   await openAt('2026-10-10T04:00:00Z', 'Asia/Singapore');
   const t = document.body.textContent;
   assert.ok(t.includes('Payments on deleted invoices are left out'));
-  assert.ok(t.includes('Wallet credit spent is not money taken'));
+  assert.ok(t.includes('Redeem Products spent is not money taken'));
   assert.ok(t.includes('a day with no takings shows zeroes'));
   assert.ok(t.includes('Refunds are not deducted'));
 });

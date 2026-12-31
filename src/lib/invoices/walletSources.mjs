@@ -72,7 +72,16 @@ export function paymentSourceSuffix(sources, method) {
 
 /** A payment row's method as the invoice shows and prints it. */
 export function paymentMethodLabel(name, sources, method) {
-  return `${name ?? ''}${paymentSourceSuffix(sources, method)}`;
+  return `${redeemProductsName(name)}${paymentSourceSuffix(sources, method)}`;
+}
+
+/**
+ * 576 (31 Dec 2026): the way of paying with wallet credit is called Redeem Products. The database renames its nine
+ * methods ('Wallet — Paid Credit' becomes 'Redeem Products — Paid Credit'); until it has, the old name is shown
+ * with the new words, so no screen or copy says Wallet for the way of paying.
+ */
+export function redeemProductsName(name) {
+  return String(name ?? '').replace(/^Wallet(\s+—\s+|$)/, (_m, rest) => `Redeem Products${rest}`);
 }
 
 /**

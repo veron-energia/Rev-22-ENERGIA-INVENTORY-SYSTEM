@@ -32,6 +32,8 @@ import {
   Plus, RefreshCw, FileText, Trash2, X, CreditCard, Eye, CheckCircle2, Download, Printer, Sparkles, MessageCircle, Mail, AlertTriangle } from 'lucide-react';
 
 import { InvoiceFinancePanel } from '../components/invoices/InvoiceFinancePanel';
+import { InvoiceStatusBadges } from '../components/invoices/InvoiceStatusBadges';
+import { creditAndMoneyOf, invoiceStatusCopyText, invoiceStatusText, STATUS_FILTERS } from '../lib/invoices/statusLabels.mjs';
 import { InvoiceGuidedAction } from '../components/invoices/InvoiceGuidedAction';
 import { CorrectionPreview } from '../components/invoices/CorrectionPreview';
 import { InvoiceStockEvidenceReview } from '../components/invoices/InvoiceStockEvidenceReview';
@@ -118,12 +120,6 @@ const correctionVoucherNote = (v: { taken_back?: string[]; kept_used?: string[] 
   ].filter(Boolean).join(' ');
 };
 
-const StatusBadge: React.FC<{ s: InvoiceStatus }> = ({ s }) => {
-  const cls = s === 'completed_foc' ? 'badge-success' : s === 'paid' ? 'badge-success' : s === 'partially_paid' ? 'badge-primary'
-    : s === 'unpaid' || s === 'draft' ? 'badge-accent'
-    : s === 'cancelled' || s === 'refunded' ? 'badge-muted' : 'badge-danger';
-  return <span className={`badge ${cls}`}>{INVOICE_STATUS_LABELS[s]}</span>;
-};
 
 /** What the affiliate fields show of an affiliate. */
 type AffiliateOption = { affiliate_id: string; full_name: string; phone?: string | null; email?: string | null };
@@ -246,7 +242,7 @@ const InvoicesPage: React.FC = () => {
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [prices, setPrices] = useState<StoreProductPrice[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'confirmed' | 'pending'>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -2738,12 +2734,15 @@ const InvoicesPage: React.FC = () => {
    *  what it left to pay; PAYMENT METHODS lists only money. Only how the
    *  invoice is shown: its own total is the full amount, as before. Null: it
    *  shows as before (no wallet credit, or refunds that could not be read). */
+  // Retired wallet methods too (walletMethodIds), as well as the active ones.
+  const isWalletPayment = (p: any): boolean => walletMethodIds.includes(p?.payment_method_id)
+    || !!(methods.find(m => m.id === p?.payment_method_id) as any)?.is_wallet_credit;
+  /** 576: the open invoice's status labels come from its own payments (credit and money, net of corrections). */
+  const detailStatusLike = () => ({ status: detail?.status, ...(creditAndMoneyOf(detailPayments as any[], isWalletPayment) ?? {}) });
   const walletCopy = () => detail ? walletCredit({
     payments: detailPayments as any[],
-    // Retired wallet methods too (walletMethodIds), as well as the active ones.
-    isWallet: (p: any) => walletMethodIds.includes(p?.payment_method_id)
-      || !!(methods.find(m => m.id === p?.payment_method_id) as any)?.is_wallet_credit,
-    lineLabel: (p: any) => walletLineLabel(paymentLabel(p, 'Wallet'), methods.find(m => m.id === p?.payment_method_id) as any),
+    isWallet: isWalletPayment,
+    lineLabel: (p: any) => walletLineLabel(paymentLabel(p, 'Redeem Products'), methods.find(m => m.id === p?.payment_method_id) as any),
     refunds: detailRefunds,
     refunded: detailFinancial?.refunded,
     total: detail.total_amount,
@@ -2886,7 +2885,7 @@ const InvoicesPage: React.FC = () => {
       kindLabel: 'Tax Invoice',
       docNo: detail.invoice_no,
       date: displayInvoiceDate(detail),
-      status: String(INVOICE_STATUS_LABELS[detail.status as InvoiceStatus] ?? detail.status).toUpperCase(),
+      status: invoiceStatusCopyText(detailStatusLike()),
       storeName: store.name ?? (txt(detailNames?.store_name) || null),
       storeAddress: store.address ?? null,
       storePhone: [store.phone, store.whatsapp_phone ? `WhatsApp ${store.whatsapp_phone}` : '']
@@ -3298,7 +3297,7 @@ const InvoicesPage: React.FC = () => {
             ${storePhone ? `<div class="mut">Tel: ${esc(storePhone)}</div>` : ''}
             ${st.whatsapp_phone ? `<div class="mut">Shop WhatsApp: ${esc(st.whatsapp_phone)}</div>` : ''}
             <div class="mut">Date: ${displayInvoiceDate(detail)}</div><div class="mut">${esc(instalmentText(detail as any, methods))}</div>
-            <div class="mut">Status: <b class="statusword">${esc(String(detail.status).replace(/_/g, ' ').toUpperCase())}</b></div></div>
+            <div class="mut">Status: <b class="statusword">${esc(invoiceStatusCopyText(detailStatusLike()))}</b></div></div>
         </div>
         ${focStamp}
         ${exLabels.headerNote ? `<div class="mut"><b>${esc(exLabels.headerNote)}</b></div>` : ''}
@@ -3408,8 +3407,9 @@ const InvoicesPage: React.FC = () => {
 
   // CREATE-19 (c): FOC invoices can be listed on their own. No 'requested'
   // filter: 409 retired those statuses.
-  const statusOptions: ('all' | InvoiceStatus)[] = ['all', 'unpaid', 'partially_paid', 'paid', 'completed_foc', 'cancelled', 'refunded'];
-  const statusFilterLabel = (s: 'all' | InvoiceStatus) => s === 'all' ? 'All' : s === 'completed_foc' ? 'FOC (completed)' : INVOICE_STATUS_LABELS[s];
+  // 576: All, Unpaid, Partially Paid, Paid (money only), Redeem Products, FOC, Cancelled, Refunded.
+  const statusOptions: string[] = STATUS_FILTERS.map(([value]) => value);
+  const statusFilterLabel = (s: string) => STATUS_FILTERS.find(([value]) => value === s)?.[1] ?? s;
 
   // Read by handlers that run after this render, without a stale closure.
   pageRef.current = page; rangeInvalidRef.current = rangeInvalid; pageRowsRef.current = pageRows;
@@ -3480,7 +3480,7 @@ const InvoicesPage: React.FC = () => {
               // Kept in step with the table: the export mirrors these columns,
               // and a sheet missing a column the screen shows is confusing.
               { header: 'Payment', value: (i: any) => i.payment_methods_label ?? (payMethodsByInvoice[i.id] ?? []).join(', ') },
-              { header: 'Status', value: (i: any) => INVOICE_STATUS_LABELS[i.status as InvoiceStatus] ?? i.status },
+              { header: 'Status', value: (i: any) => invoiceStatusText(i) },
             ]} />}
           {/* 540 ("Stock only"): an Inventory Manager makes no invoice; the database refuses it too. */}
           {canMakeInvoices(profile?.role) && <button className="btn btn-primary" onClick={() => { resetCreate(); setCreateOpen(true); }}><Plus size={16} /> New Invoice</button>}
@@ -3666,7 +3666,7 @@ const InvoicesPage: React.FC = () => {
                             data-testid="invoice-row-payments-unread">Not read</span>
                         : <span style={{ color: 'var(--text-muted)' }}>—</span>}
                     </td>
-                    <td><StatusBadge s={inv.status} /></td>
+                    <td><InvoiceStatusBadges invoice={inv} /></td>
                     <td>
                       <div style={{ display: 'flex', gap: 4 }}>
                         <button className="btn btn-secondary btn-sm" onClick={() => openDetail(inv)}><Eye size={13} /> View</button>
@@ -3864,7 +3864,7 @@ const InvoicesPage: React.FC = () => {
                 )}
 
                 {/* Payments: amount, date received and method — or a receipt that
-                    should never have been recorded. Wallet-credit payments are
+                    should never have been recorded. Redeem Products payments are
                     corrected from the payment list, which checks the credit lots. */}
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label>Payment{paymentsBeforeEdit.length > 1 ? 's' : ''}</label>
@@ -3879,7 +3879,7 @@ const InvoicesPage: React.FC = () => {
                           {money(Number(p2.amount))}
                         </span>
                         <span style={{ flex: 1, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                          {paymentLabel(p2) || '—'} — wallet credit; corrected from the payment list, not here
+                          {paymentLabel(p2) || '—'} — Redeem Products; corrected from the payment list, not here
                         </span>
                       </div>
                     );
@@ -5107,7 +5107,7 @@ const InvoicesPage: React.FC = () => {
                     const phone = phoneOf(detail.customer_id);
                     return phone ? <> · <span data-testid="invoice-detail-customer-phone">{phone}</span></> : null;
                   })()}</div>
-                <div style={{ marginTop: 4 }}><StatusBadge s={detail.status} /></div>
+                <div style={{ marginTop: 4 }}><InvoiceStatusBadges invoice={detailStatusLike()} /></div>
               </div>
               <div style={{ textAlign: 'right' }}>
                 {(() => {
@@ -5462,7 +5462,7 @@ const InvoicesPage: React.FC = () => {
                 {hasCreditLine && (
                   <div className="alert alert-info" style={{ margin: '6px 0' }}>
                     <span>💳</span>
-                    <div>Wallet Credit cannot be used to purchase a Credit Package or Premium Bundle.</div>
+                    <div>Redeem Products cannot be used to purchase a Credit Package or Premium Bundle.</div>
                   </div>
                 )}
                 {/* 476 (the Owner, 27 Oct 2026, answer E): who receives a
@@ -5542,7 +5542,7 @@ const InvoicesPage: React.FC = () => {
                       : (['paid','bonus','legacy','promotional','exchange'] as const)
                           .filter(k => Number(payWallet.categories?.[k] ?? 0) > 0)
                           .map(k => `${k} ${money(Number(payWallet.categories[k]))}`).join(' · ')}
-                    <div>Each wallet method pays only from its own credit, and only for what that credit may buy: the amount beside it is what it can pay of this invoice. Credit Package credit is listed first. Credit-funded value earns no commission.</div>
+                    <div>Each Redeem Products method pays only from its own credit, and only for what that credit may buy: the amount beside it is what it can pay of this invoice. Credit Package credit is listed first. Credit-funded value earns no commission.</div>
                   </div>
                 )}
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { InvoiceStatusBadges } from '../components/invoices/InvoiceStatusBadges';
 import { ExcelExportButton } from '../components/ExcelExport';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -1217,7 +1218,6 @@ const CustomersPage: React.FC = () => {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
                     {timeline.map((inv: any) => {
                       const open = !!expandedInv[inv.invoice_id];
-                      const statusCls = inv.status === 'paid' ? 'badge-success' : inv.status === 'unpaid' ? 'badge-accent' : inv.status === 'cancelled' || inv.status === 'refunded' ? 'badge-danger' : 'badge-muted';
                       return (
                         <div key={inv.invoice_id} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
                           <div onClick={() => setExpandedInv(s => ({ ...s, [inv.invoice_id]: !s[inv.invoice_id] }))}
@@ -1229,7 +1229,8 @@ const CustomersPage: React.FC = () => {
                               <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{showDate(inv.date)}</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <span className={`badge ${statusCls}`} style={{ fontSize: 10, textTransform: 'capitalize' }}>{inv.status}</span>
+                              {/* 576: the same labels as the invoice list */}
+                              <InvoiceStatusBadges invoice={inv} fontSize={10} />
                               <span style={{ fontWeight: 700, fontSize: 13 }}>S${Number(inv.total).toFixed(2)}</span>
                             </div>
                           </div>

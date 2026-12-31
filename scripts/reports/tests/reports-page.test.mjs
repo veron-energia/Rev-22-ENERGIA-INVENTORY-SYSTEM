@@ -598,7 +598,7 @@ test('B3: the invoice-sales cards show only where the table follows that period;
     assert.ok(document.querySelector('[data-testid="period-note"]')?.textContent.startsWith(start), `${label} says it is ${start.toLowerCase()}`);
   }
   await selectTab('Top Products');
-  assert.ok(document.querySelector('[data-testid="wallet-note"]')?.textContent.includes('wallet credit'), 'counts note wallet-only purchases');
+  assert.ok(document.querySelector('[data-testid="wallet-note"]')?.textContent.includes('Redeem Products'), 'counts note wallet-only purchases');
 });
 
 test('B4: Sales by Referrer commission is the tier-1 commission on the invoices listed in the period', async () => {

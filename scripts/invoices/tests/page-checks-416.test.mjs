@@ -38,6 +38,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
+import { STATUS_FILTERS } from '../../../src/lib/invoices/statusLabels.mjs';
 
 const built = await build({
   stdin: { contents: `
@@ -215,8 +216,9 @@ test('CREATE-19: FOC is not offered to Inventory Managers; Confirm FOC asks; Rem
   assert.equal((page.match(/canGiveFoc\(profile\?\.role\)/g) ?? []).length, 3, 'Make FOC, Remove FOC and Confirm FOC');
   assert.match(page, /This closes \{detail\.invoice_no\} as free of charge and takes the stock\./);
   assert.match(page, /rpc\('remove_line_foc', \{ p_invoice_item_id: itemId, p_reason: reason\.trim\(\) \|\| null \}\)/);
-  assert.match(page, /'completed_foc', 'cancelled', 'refunded'\];/, 'the list can be filtered to FOC invoices');
-  assert.match(page, /s === 'completed_foc' \? 'FOC \(completed\)'/);
+  assert.match(page, /STATUS_FILTERS\.map\(\(\[value\]\) => value\)/, 'the list can be filtered to FOC invoices (576: the buttons are STATUS_FILTERS)');
+  assert.deepEqual(STATUS_FILTERS.map(f => f[0]), ['all', 'unpaid', 'partially_paid', 'paid_money', 'redeem_products', 'completed_foc', 'cancelled', 'refunded']);
+  assert.deepEqual(STATUS_FILTERS.find(f => f[0] === 'completed_foc'), ['completed_foc', 'FOC']);
   assert.match(page, /Press Review Changes again to apply the correction\./);
   assert.match(page, /&& detail\.status !== 'completed_foc' && !\(detail\.is_full_foc && Number\(detail\.total_amount\) <= 0\)/,
     'no payment entry on a completed FOC or a fully FOC S$0 invoice');

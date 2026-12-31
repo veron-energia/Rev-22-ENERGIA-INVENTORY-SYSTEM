@@ -1,4 +1,4 @@
-// Wallet credit on an invoice's copies and on its screen (the user's answers,
+// Wallet credit (576, 31 Dec 2026: the way of paying is now called Redeem Products) on an invoice's copies and on its screen (the user's answers,
 // 13 Nov 2026).
 //
 // When wallet credit pays an invoice, its copies (the printed customer and
@@ -8,14 +8,14 @@
 //
 //   Subtotal                     S$327.00
 //   Discount                      −S$0.00
-//   Wallet — Credit Package     −S$327.00
+//   Redeem Products — Credit Package   −S$327.00
 //   Total                          S$0.00
 //
 // - One line per kind of credit, with a minus sign. A Credit Package's or a
 //   Premium Bundle's Paid and Bonus credit add together under the package's
-//   name ('Wallet — Credit Package'). Every other wallet method keeps the name
+//   name ('Redeem Products — Credit Package'). Every other wallet method keeps the name
 //   its payment row had, where its credit came from in brackets included
-//   ('Wallet — Paid Credit (Premium Bundle)').
+//   ('Redeem Products — Paid Credit (Premium Bundle)').
 // - Part paid in money: Total is what the credit left (S$327 = S$200 of credit
 //   + S$127 PayNow: Total S$127.00).
 // - PAYMENT METHODS lists only money (cash, card, PayNow and so on), and Paid
@@ -38,13 +38,13 @@ const sgd = c => `S$${(c / 100).toFixed(2)}`;
 
 /** The packages whose Paid and Bonus credit print as one line, by wallet_source. */
 export const PACKAGE_LINE_LABELS = Object.freeze({
-  credit_package: 'Wallet — Credit Package',
-  premium_bundle: 'Wallet — Premium Bundle',
+  credit_package: 'Redeem Products — Credit Package',
+  premium_bundle: 'Redeem Products — Premium Bundle',
 });
 
 /**
- * The line a wallet payment adds to: 'Wallet — Credit Package' or 'Wallet —
- * Premium Bundle' for those packages' own methods, their Paid and Bonus
+ * The line a wallet payment adds to: 'Redeem Products — Credit Package' or
+ * 'Redeem Products — Premium Bundle' for those packages' own methods, their Paid and Bonus
  * together; for any other wallet method, the payment's label as its row
  * printed it (`paymentLabel`).
  */

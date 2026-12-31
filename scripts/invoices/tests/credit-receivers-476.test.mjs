@@ -115,6 +115,6 @@ test('Record Payment shows each note under the Wallet Credit note', () => {
   const end = page.indexOf('Split Payment', start);
   assert.ok(start > 0 && end > start, 'the Record Payment section is where it was');
   const section = page.slice(start, end);
-  assert.match(section, /Wallet Credit cannot be used to purchase a Credit Package or Premium Bundle\.[\s\S]*creditReceiverNotes\(payReceivers, detail\)\.map\(note => \(/);
+  assert.match(section, /Redeem Products cannot be used to purchase a Credit Package or Premium Bundle\.[\s\S]*creditReceiverNotes\(payReceivers, detail\)\.map\(note => \(/);
   assert.match(section, /data-testid="credit-receiver-note"/);
 });

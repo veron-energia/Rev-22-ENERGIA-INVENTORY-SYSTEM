@@ -35,7 +35,7 @@ const run = (payments, extra = {}) => walletCredit({
 
 test("the user's example: S$327 all from Credit Package credit prints the credit's line and Total S$0.00", () => {
   const w = run([pay('pk-paid', '327.00')], { total: '327.00' });
-  assert.deepEqual(w.lines, [{ label: 'Wallet — Credit Package', amount: 327, returned: [] }]);
+  assert.deepEqual(w.lines, [{ label: 'Redeem Products — Credit Package', amount: 327, returned: [] }]);
   assert.equal(w.credit, 327);
   assert.equal(w.totalLeft, 0);
   assert.deepEqual(w.moneyPayments, []);
@@ -46,7 +46,7 @@ test("the user's example: S$327 all from Credit Package credit prints the credit
 test('part credit, part money: Total is what the credit left, and only the money is a payment row', () => {
   const card = pay('paynow', 127);
   const w = run([pay('pk-paid', 200), card], { total: 327 });
-  assert.deepEqual(w.lines.map(l => [l.label, l.amount]), [['Wallet — Credit Package', 200]]);
+  assert.deepEqual(w.lines.map(l => [l.label, l.amount]), [['Redeem Products — Credit Package', 200]]);
   assert.equal(w.totalLeft, 127);
   assert.deepEqual(w.moneyPayments, [card]);
   assert.equal(w.moneyPaid, 127);
@@ -54,7 +54,7 @@ test('part credit, part money: Total is what the credit left, and only the money
 
 test("a package's Paid and Bonus credit add together; each package is its own line, in the order paid", () => {
   const w = run([pay('pb-paid', 100), pay('pk-paid', 300), pay('pk-bonus', 27.5), pay('pb-bonus', 10)], { total: 437.5 });
-  assert.deepEqual(w.lines.map(l => [l.label, l.amount]), [['Wallet — Premium Bundle', 110], ['Wallet — Credit Package', 327.5]]);
+  assert.deepEqual(w.lines.map(l => [l.label, l.amount]), [['Redeem Products — Premium Bundle', 110], ['Redeem Products — Credit Package', 327.5]]);
   assert.equal(w.credit, 437.5);
   assert.equal(w.totalLeft, 0);
 });
@@ -88,7 +88,7 @@ test('a corrected wallet amount counts net; the money rows are only the money, r
   const again = pay('pk-paid', 250, { entry_kind: 'correction_replacement' });
   const cash = pay('cash', 50);
   const w = run([first, back, again, cash], { total: 300 });
-  assert.deepEqual(w.lines.map(l => [l.label, l.amount]), [['Wallet — Credit Package', 250]]);
+  assert.deepEqual(w.lines.map(l => [l.label, l.amount]), [['Redeem Products — Credit Package', 250]]);
   assert.equal(w.totalLeft, 50);
   assert.deepEqual(w.moneyPayments, [cash]);
 });
@@ -98,7 +98,7 @@ test('credit refunded back to the wallet is a note under its own line, with its 
   const used = pay('pk-paid', '921.00');
   const w = run([used], { total: '921.00', refunded: '327.00',
     refunds: [{ payment_id: used.id, amount: '327.00', credit_returned: '327.00', created_at: '2026-11-11T06:34:36Z' }] });
-  assert.deepEqual(w.lines, [{ label: 'Wallet — Credit Package', amount: 921, returned: ['S$327.00 returned to wallet day(2026-11-11T06:34:36Z)'] }]);
+  assert.deepEqual(w.lines, [{ label: 'Redeem Products — Credit Package', amount: 921, returned: ['S$327.00 returned to wallet day(2026-11-11T06:34:36Z)'] }]);
   assert.equal(w.totalLeft, 0);
   assert.equal(w.moneyRefunded, 0, 'credit put back is not money refunded');
 });
@@ -111,7 +111,7 @@ test('each refund finds the line of the payment it went back to; earliest first;
     { payment_id: 'gone', amount: 20, credit_returned: 20, created_at: '2026-11-11T01:00:00Z' },
   ] });
   assert.deepEqual(w.lines.map(l => [l.label, l.returned]), [
-    ['Wallet — Credit Package', ['S$20.00 returned to wallet day(2026-11-11T01:00:00Z)']],
+    ['Redeem Products — Credit Package', ['S$20.00 returned to wallet day(2026-11-11T01:00:00Z)']],
     ['Wallet — Paid Credit', ['S$10.00 returned to wallet day(2026-11-10T01:00:00Z)', 'S$40.00 returned to wallet day(2026-11-12T01:00:00Z)']],
   ]);
 });
@@ -131,7 +131,7 @@ test("refunds that could not be read, when money went back: null, so the copies 
   assert.equal(run([pay('pk-paid', 100)], { total: 100, refunds: null, refunded: 30 }), null);
   // Nothing refunded: the refunds don't matter.
   const w = run([pay('pk-paid', 100)], { total: 100, refunds: null, refunded: 0 });
-  assert.deepEqual(w.lines.map(l => [l.label, l.amount, l.returned]), [['Wallet — Credit Package', 100, []]]);
+  assert.deepEqual(w.lines.map(l => [l.label, l.amount, l.returned]), [['Redeem Products — Credit Package', 100, []]]);
 });
 
 test('Total never goes below nothing, and cents never drift', () => {

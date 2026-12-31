@@ -41,7 +41,7 @@ export const APPROVAL_MESSAGES = {
   otherStore: 'A Manager approves only for the stores they work at.',
   creditOwnerOnly: 'Only an Owner can add or remove credit by hand.',
   payoutOwnerOnly: 'Only an Owner can record or correct an affiliate payout.',
-  walletChangeOwnerOnly: 'Only an Owner can change a payment into or out of wallet credit.',
+  walletChangeOwnerOnly: 'Only an Owner can change a payment into or out of Redeem Products.',
   refundCap: 'A Manager can take back up to S$1,000 on an invoice, refunds and lowered payments together; an Owner does anything above that.',
   focOwnerOnly: 'Only an Owner can make a credit package or premium bundle line free.',
   moveCreditOwnerOnly: 'Only an Owner can move unused credit or vouchers to another customer.',

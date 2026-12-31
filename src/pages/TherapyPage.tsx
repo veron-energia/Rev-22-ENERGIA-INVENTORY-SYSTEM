@@ -964,7 +964,7 @@ const TherapyPage: React.FC = () => {
             <div style={{ fontSize: 12.5, color: 'var(--text-muted)', maxWidth: 640 }}>
               A customer pays for a Credit Package and receives Paid Credit, and Bonus Credit when the package
               gives it. What the credit buys at the till is set in each package's <strong>Rules</strong>, which
-              only the Owner changes. The package line itself can never be paid with wallet credit. Some older
+              only the Owner changes. The package line itself can never be paid with Redeem Products. Some older
               sales also came with free vouchers; any still owed are handed over under Vouchers to hand over.
             </div>
             <button className="btn btn-primary" onClick={() => { setPkgForm({ ...emptyPkg }); setPkgErr(null); }}><Plus size={16} /> New Package</button>
@@ -1120,7 +1120,7 @@ const TherapyPage: React.FC = () => {
               )}
               <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
                 A percentage is taken from the <strong>customer price</strong>, not the credit issued.
-                Bonus Credit is paid with its own wallet method (Wallet — Credit Package Bonus), chosen at the till; what it buys is shown above.
+                Bonus Credit is paid with its own Redeem Products method (Redeem Products — Credit Package Bonus), chosen at the till; what it buys is shown above.
               </div>
             </div>
 

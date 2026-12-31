@@ -102,7 +102,7 @@ test('every payment row with an amount has a method an exchange may use', () => 
   assert.equal(exchangePaymentRowProblem([{ payment_method_id: '', amount: 0 }], allowed, 'instalment'), null);
   // wallet credit (not in the allowed list) and a negative amount
   assert.equal(exchangePaymentRowProblem([{ payment_method_id: 'wallet', amount: 20 }], allowed, 'instalment'),
-    'Choose a payment method for each payment. Wallet credit cannot pay an exchange.');
+    'Choose a payment method for each payment. Redeem Products cannot pay an exchange.');
   assert.equal(exchangePaymentRowProblem([{ payment_method_id: 'cash', amount: 30 }, { payment_method_id: 'card', amount: -10 }], allowed, 'instalment'),
     'A payment amount cannot be negative.');
   // the Instalment choice names its real method in its own fields (portionProblem)

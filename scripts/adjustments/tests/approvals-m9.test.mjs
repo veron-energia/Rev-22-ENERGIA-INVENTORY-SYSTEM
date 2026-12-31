@@ -559,7 +559,7 @@ test('helper: a Manager is offered only methods on the payment\'s own side of th
   assert.deepEqual(names('owner', 'cash'), METHODS9.map(m => m.name));
   assert.deepEqual(names('owner', 'bonus'), METHODS9.map(m => m.name));
   assert.equal(perms.methodsAllowedForPayment('manager', METHODS9, 'unknown').length, 5, 'an unknown original leaves the choice to the server');
-  assert.equal(perms.APPROVAL_MESSAGES.walletChangeOwnerOnly, 'Only an Owner can change a payment into or out of wallet credit.');
+  assert.equal(perms.APPROVAL_MESSAGES.walletChangeOwnerOnly, 'Only an Owner can change a payment into or out of Redeem Products.');
 });
 async function offeredMethods(who, originalMethod) {
   const payments = [{ id: 'P1', amount: 100, payment_method_id: originalMethod, entry_kind: 'payment', created_at: T, effective_at: T }];
@@ -569,7 +569,7 @@ async function offeredMethods(who, originalMethod) {
 }
 test('Correct payment: what a Manager and an Owner are offered', async () => {
   assert.deepEqual(await offeredMethods('manager', 'cash'), ['Cash', 'PayNow', 'NETS'], 'a Manager, cash payment: no wallet method');
-  assert.ok(text().includes('Only an Owner can change a payment into or out of wallet credit.'));
+  assert.ok(text().includes('Only an Owner can change a payment into or out of Redeem Products.'));
   assert.deepEqual(await offeredMethods('manager', 'paynow'), ['Cash', 'PayNow', 'NETS'], 'PayNow to NETS');
   assert.deepEqual(await offeredMethods('manager', 'bonus'), ['Bonus Credit', 'Paid Credit'], 'a Manager, wallet payment: only wallet methods');
   assert.deepEqual(await offeredMethods('owner', 'cash'), METHODS9.map(m => m.name), 'an Owner is offered all');

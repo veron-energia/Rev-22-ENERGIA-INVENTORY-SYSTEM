@@ -50,7 +50,7 @@ export type CorrectionOutcome = {
 };
 
 const STATUS_WORDS: Record<string, string> = {
-  draft: 'Draft', unpaid: 'Unpaid', partially_paid: 'Part paid', paid: 'Paid', completed_foc: 'FOC (completed)',
+  draft: 'Draft', unpaid: 'Unpaid', partially_paid: 'Part paid', paid: 'Paid', completed_foc: 'FOC',
   cancelled: 'Cancelled', refunded: 'Refunded', cancellation_requested: 'Cancellation requested', refund_requested: 'Refund requested',
 };
 const money = (v: unknown) => `S$${(Math.round((Number(v) || 0) * 100) / 100).toFixed(2)}`;

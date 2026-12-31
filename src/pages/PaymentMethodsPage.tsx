@@ -154,7 +154,7 @@ const PaymentMethodsPage: React.FC = () => {
             rows={rows} filename="payment-methods" sheetName="Payment Methods"
             columns={[
               { header: 'Method', value: (m: any) => m.name },
-              { header: 'Wallet', value: (m: any) => m.is_wallet_credit ? 'Wallet credit' : 'Normal' },
+              { header: 'Wallet', value: (m: any) => m.is_wallet_credit ? 'Redeem Products' : 'Normal' },
               { header: 'System', value: (m: any) => m.is_system ? 'System' : '' },
               { header: 'Status', value: (m: any) => m.is_active ? 'Active' : 'Inactive' },
             ]} />
@@ -189,7 +189,7 @@ const PaymentMethodsPage: React.FC = () => {
                       <strong>{m.name}</strong>
                       {m.is_system && (
                         <span className="badge badge-primary" style={{ marginLeft: 8 }}
-                              title="One of the Wallet credit types. It is always on, and cannot be renamed, switched off or deleted.">
+                              title="One of the Redeem Products types. It is always on, and cannot be renamed, switched off or deleted.">
                           <Lock size={10} aria-hidden="true" /> System
                         </span>
                       )}
@@ -232,7 +232,7 @@ const PaymentMethodsPage: React.FC = () => {
                      disabled={!!editing?.is_system} aria-describedby={editing?.is_system ? 'pm-name-hint' : undefined} />
               {editing?.is_system && (
                 <span id="pm-name-hint" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4, display: 'block' }}>
-                  This is one of the Wallet credit types. Its name stays as it is, and once on it stays on.
+                  This is one of the Redeem Products types. Its name stays as it is, and once on it stays on.
                 </span>
               )}
             </div>

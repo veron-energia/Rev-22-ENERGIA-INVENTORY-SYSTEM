@@ -421,6 +421,10 @@ export interface Invoice {
   print_note?: string | null;
   total_amount: number;
   paid_amount: number;
+  /** 576: the money value of its Redeem Products (wallet credit) payments and of its other payments, net of
+   *  correction reversals; absent from a database without 576. */
+  credit_paid?: number | null;
+  money_paid?: number | null;
   created_at: string;
   paid_at: string | null;
   locked_at: string | null;
@@ -572,7 +576,7 @@ export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
   cancelled: 'Cancelled',
   refund_requested: 'Refund Requested',
   refunded: 'Refunded',
-  completed_foc: 'Completed (FOC)',
+  completed_foc: 'FOC',
 };
 
 // ── Phase 4: Controls types ──────────────────────────────────────────────────

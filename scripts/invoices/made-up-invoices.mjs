@@ -65,7 +65,7 @@ export function madeUpFunctions(t, role) {
         .sort((x, y) => (x.invoice_no < y.invoice_no ? 1 : -1));
       const sum = k => rows.reduce((s, r) => s + Number(r[k]), 0);
       // The list's own narrow shape (324): no notes, no discount, no flags.
-      const narrow = r => pick(r, 'id,invoice_no,store_id,customer_id,status,total_amount,paid_amount,business_date,created_at,edit_count');
+      const narrow = r => pick(r, 'id,invoice_no,store_id,customer_id,status,total_amount,paid_amount,business_date,created_at,edit_count,credit_paid,money_paid');
       return { rows: rows.slice(a.p_offset, a.p_offset + a.p_limit).map(r => ({ ...narrow(r), customer_name: t.customers.find(c => c.id === r.customer_id)?.full_name })), total: rows.length,
         pages: Math.ceil(rows.length / a.p_limit), limit: a.p_limit, summary: { matching: rows.length, total_amount: sum('total_amount'), outstanding: 0, paid: sum('paid_amount') } };
     },

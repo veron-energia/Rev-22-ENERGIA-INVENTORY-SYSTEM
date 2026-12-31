@@ -113,6 +113,11 @@ tbody tr:hover { background: var(--surface-2); }
 .badge-success { background: var(--success-light); color: var(--success); }
 .badge-danger { background: var(--danger-light); color: var(--danger); }
 .badge-muted { background: var(--surface-2); color: var(--text-muted); }
+/* 576: Redeem Products (blue) and FOC (purple) */
+.badge-blue { background: #dbeafe; color: #1d4ed8; }
+.badge-purple { background: #f3e8ff; color: #7e22ce; }
+.invoice-status-labels .badge { white-space: nowrap; }
+.invoice-status-labels { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 
 /* Alerts */
 .alert {

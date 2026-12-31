@@ -138,7 +138,7 @@ export const PaymentSummaryExport: React.FC<{
 
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
               Every day in the range has a row; a day with no takings shows zeroes. The Total is
-              the money taken. Wallet credit spent is not money taken: it is shown after the
+              the money taken. Redeem Products spent is not money taken: it is shown after the
               Total, with its own total. Refunds are not deducted; this reports what was collected.
             </div>
           </div>

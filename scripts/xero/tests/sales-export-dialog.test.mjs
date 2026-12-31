@@ -164,7 +164,7 @@ test('the dialog states the rules: own dates, refunds as credit notes, and none 
   for (const said of ['Every payment is exported on the day it was received, even if the invoice is cancelled or refunded later.',
     'Refunds, including those made when an invoice is cancelled, are credit notes on the day the refund is recorded in the app',
     'a payment correction is dated the day it was made', 'So dates you have downloaded do not change afterwards.',
-    'A cancellation alone returns no money', 'Payments with wallet credit are left out',
+    'A cancellation alone returns no money', 'Payments with Redeem Products are left out',
     'These totals can differ from the Sales report', 'Each download is recorded',
     'downloads made before this version were not recorded, so check Xero for those']) {
     assert.ok(text.includes(said), `says: ${said}`);

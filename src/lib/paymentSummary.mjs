@@ -33,8 +33,14 @@ export const dayFirst = iso => String(iso).slice(0, 10).split('-').reverse().joi
 const money = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 export const TOTAL_HEADER = 'Total';
-export const WALLET_TOTAL_HEADER = 'Wallet credit used (not money taken)';
-export const walletHeader = name => `${name} (wallet credit)`;
+import { redeemProductsName } from './invoices/walletSources.mjs';
+
+export const WALLET_TOTAL_HEADER = 'Redeem Products used (not money taken)';
+// 576: a column of Redeem Products; the name says so once the database has renamed its methods.
+export const walletHeader = name => {
+  const n = redeemProductsName(name);
+  return n.startsWith('Redeem Products') ? n : `${n} (Redeem Products)`;
+};
 
 /**
  * The sheet: { headers, body } for XLSX.utils.json_to_sheet, the last body row

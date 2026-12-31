@@ -32,7 +32,7 @@ test('each recorded payment offers amount, date and method, or removal', () => {
 });
 
 test('wallet-credit payments stay fixed and reversals are not offered', () => {
-  assert.match(form, /wallet credit/i, 'wallet payments are shown as fixed');
+  assert.match(form, /Redeem Products/i, 'wallet payments are shown as fixed');
   assert.match(page, /entry_kind !== 'correction_reversal'[\s\S]*?corrects_payment_id === p\.id/, 'superseded payments and reversals are filtered out of the form');
 });
 

@@ -152,18 +152,20 @@ test('Credit Package first: the payment\'s other rows count (one row per source,
 });
 
 test('a past wallet payment shows its source in brackets only when its method does not say', () => {
-  assert.equal(paymentMethodLabel('Wallet — Paid Credit', ['premium_bundle'], M.paid), 'Wallet — Paid Credit (Premium Bundle)');
-  assert.equal(paymentMethodLabel('Wallet — Paid Credit', ['credit_package', 'premium_bundle'], M.paid),
-    'Wallet — Paid Credit (Credit Package + Premium Bundle)');
+  assert.equal(paymentMethodLabel('Redeem Products — Paid Credit', ['premium_bundle'], M.paid), 'Redeem Products — Paid Credit (Premium Bundle)');
+  assert.equal(paymentMethodLabel('Redeem Products — Paid Credit', ['credit_package', 'premium_bundle'], M.paid),
+    'Redeem Products — Paid Credit (Credit Package + Premium Bundle)');
+  // 576: a database that has not renamed its methods yet still shows the new words
+  assert.equal(paymentMethodLabel('Wallet — Paid Credit', ['premium_bundle'], M.paid), 'Redeem Products — Paid Credit (Premium Bundle)');
   assert.equal(paymentMethodLabel('Wallet — Legacy Credit', ['premium_bundle', 'other'], M.legacy),
-    'Wallet — Legacy Credit (Premium Bundle + Other)', 'the 3 Legacy lots linked to bundles read as Premium Bundle');
-  assert.equal(paymentMethodLabel('Wallet — Paid Credit', ['other'], M.paid), 'Wallet — Paid Credit', 'all Other: the name says so');
-  assert.equal(paymentMethodLabel('Wallet — Premium Bundle Paid', ['premium_bundle'], M.pbPaid), 'Wallet — Premium Bundle Paid',
+    'Redeem Products — Legacy Credit (Premium Bundle + Other)', 'the 3 Legacy lots linked to bundles read as Premium Bundle');
+  assert.equal(paymentMethodLabel('Wallet — Paid Credit', ['other'], M.paid), 'Redeem Products — Paid Credit', 'all Other: the name says so');
+  assert.equal(paymentMethodLabel('Redeem Products — Premium Bundle Paid', ['premium_bundle'], M.pbPaid), 'Redeem Products — Premium Bundle Paid',
     'a method of a source names it already');
   assert.equal(paymentMethodLabel('Cash', undefined, M.cash), 'Cash');
   assert.equal(paymentSourceSuffix([], M.paid), '');
   // A retired method the page no longer loads: still bracketed.
-  assert.equal(paymentMethodLabel('Wallet — Old Credit', ['credit_package'], undefined), 'Wallet — Old Credit (Credit Package)');
+  assert.equal(paymentMethodLabel('Wallet — Old Credit', ['credit_package'], undefined), 'Redeem Products — Old Credit (Credit Package)');
 });
 
 test('the wallet by source: the summary line and the customer page\'s groups and purchases', () => {
@@ -221,11 +223,11 @@ test('the Payment Summary gives each new method its own wallet column, after the
     { pay_date: '2026-10-21', payment_method_id: M.pbPaid.id, method_name: M.pbPaid.name, amount: 30 },
   ];
   const { headers, body, moneyTaken, walletUsed } = buildPaymentSummary({ methods: ms, rows, from: '2026-10-21', to: '2026-10-21' });
-  assert.deepEqual(headers, ['Date', 'Cash', 'Total', 'Wallet — Credit Package Paid (wallet credit)', 'Wallet — Paid Credit (wallet credit)',
-    'Wallet — Premium Bundle Paid (wallet credit)', 'Wallet credit used (not money taken)']);
+  assert.deepEqual(headers, ['Date', 'Cash', 'Total', 'Redeem Products — Credit Package Paid', 'Redeem Products — Paid Credit',
+    'Redeem Products — Premium Bundle Paid', 'Redeem Products used (not money taken)']);
   assert.equal(moneyTaken, 40);
   assert.equal(walletUsed, 80);
-  assert.equal(body[0]['Wallet — Premium Bundle Paid (wallet credit)'], 30);
+  assert.equal(body[0]['Redeem Products — Premium Bundle Paid'], 30);
 });
 
 // ── The pages read and show it ───────────────────────────────────────────────
@@ -250,7 +252,7 @@ test('the invoice page reads what each method can pay and each payment\'s source
   assert.match(page, /\.\.\.\(hasCreditLine \? \[\] : walletOptions\)/, 'no wallet method on an invoice that sells credit');
   assert.doesNotMatch(page, /Bonus Credit is always spent first/, 'the wrong note is gone');
   assert.doesNotMatch(therapy, /Bonus Credit is always spent before Paid Credit/, 'and from the Credit Package editor');
-  assert.match(therapy, /Bonus Credit is paid with its own wallet method \(Wallet — Credit Package Bonus\)/);
+  assert.match(therapy, /Bonus Credit is paid with its own Redeem Products method \(Redeem Products — Credit Package Bonus\)/);
   assert.match(page, /packageFirstNote\(pl\.payment_method_id, i\)/, 'the Credit Package first reminder on a payment row');
   assert.match(page, /otherLines: payLines\.filter\(\(_, j\) => j !== row\)/, 'with the payment\'s other rows');
 });
@@ -260,7 +262,7 @@ test('every place a payment row is shown or printed uses its label with the sour
   assert.match(page, /\$\{paymentLabel\(pm, 'Payment'\)\} · \$\{displayDay/, 'the PDF and image copy');
   assert.match(page, /<tr><td>\$\{esc\(paymentLabel\(p\)\)\}/, 'the printed copy');
   assert.match(page, /className="invoice-payment-record-label">\{paymentLabel\(p\) \|\| '—'\}/, 'Payments Recorded');
-  assert.match(page, /\{paymentLabel\(p2\) \|\| '—'\} — wallet credit; corrected from the payment list, not here/, 'the correction form');
+  assert.match(page, /\{paymentLabel\(p2\) \|\| '—'\} — Redeem Products; corrected from the payment list, not here/, 'the correction form');
   assert.match(page, /paymentLabel=\{\(paymentId, fallback\) => paymentLabel\(/, 'the refund and correction panel');
   assert.match(panel, /paymentLabel\?: \(paymentId: string, fallback: string\) => string;/);
   assert.match(panel, /\$\{sourceLabel\(s\)\} · \$\{s\.wallet \? 'restore credit' : 'actual refund'\}/);

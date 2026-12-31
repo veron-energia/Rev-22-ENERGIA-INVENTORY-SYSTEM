@@ -1,6 +1,6 @@
 // Wallet credit as a line under Discount (the user's answers, 13 Nov 2026), through the real Invoices page in
 // Chrome: on both printed halves, the PDF, the image (so WhatsApp and email) and the invoice screen, an invoice
-// paid from the wallet shows each kind of credit as 'Wallet — <name>  −S$x' under Discount, and Total is what the
+// paid from the wallet shows each kind of credit as 'Redeem Products — <name>  −S$x' under Discount, and Total is what the
 // credit left to pay; PAYMENT METHODS lists only money, and is left out when credit paid everything; credit
 // refunded back into the wallet is a note under its line; the screen's Payments Recorded keeps every payment
 // for staff to correct; and an invoice paid in money alone prints as before.
@@ -46,22 +46,32 @@ const tables = {
   store_inventory: [{ store_id: 'store', product_id: 'facial', current_qty: 100 }],
   payment_methods: [
     { id: 'cash', name: 'Cash', ...common }, { id: 'paynow', name: 'PayNow', ...common },
-    wm('pk-paid', 'Wallet — Credit Package Paid', 'paid', 'credit_package'),
-    wm('pk-bonus', 'Wallet — Credit Package Bonus', 'bonus', 'credit_package'),
-    wm('other-paid', 'Wallet — Paid Credit', 'paid'),
-    wm('legacy', 'Wallet — Legacy Credit', 'legacy'),
+    wm('pk-paid', 'Redeem Products — Credit Package Paid', 'paid', 'credit_package'),
+    wm('pk-bonus', 'Redeem Products — Credit Package Bonus', 'bonus', 'credit_package'),
+    wm('other-paid', 'Redeem Products — Paid Credit', 'paid'),
+    wm('legacy', 'Redeem Products — Legacy Credit', 'legacy'),
+    wm('promo', 'Redeem Products — Promotional/FOC Credit', 'promotional'),
   ],
   promotions: [], promotion_store_prices: [], promotion_choice_groups: [], promotion_choice_options: [], promotion_items: [],
   invoice_promotion_selections: [], invoice_revisions: [], invoice_service_staff: [], warehouses: [],
   vouchers: [], voucher_store_prices: [], special_products: [], therapy_package_rules: [], unlimited_therapy_packages: [],
   unlimited_therapy_store_prices: [], therapy_services: [], therapy_service_stores: [],
   invoices: [
-    inv('credit', 327),      // the user's example: all of it from Credit Package credit
-    inv('mixed', 327),       // S$200 of Credit Package credit, S$127 by PayNow
-    inv('bonus', 400),       // Credit Package Paid and Bonus together, the rest in cash
-    inv('returned', 921),    // all of it from Credit Package credit, then S$327 of it back into the wallet
-    inv('kinds', 500),       // Paid Credit (of Premium Bundle credit) and Legacy Credit, the rest in cash
-    inv('cash', 100),        // money alone: as before
+    inv('credit', 327, { credit_paid: 327, money_paid: 0 }),      // the user's example: all of it from Credit Package credit
+    inv('mixed', 327, { credit_paid: 200, money_paid: 127 }),       // S$200 of Credit Package credit, S$127 by PayNow
+    inv('bonus', 400, { credit_paid: 350, money_paid: 50 }),       // Credit Package Paid and Bonus together, the rest in cash
+    inv('returned', 921, { credit_paid: 921, money_paid: 0 }),    // all of it from Credit Package credit, then S$327 of it back into the wallet
+    inv('kinds', 500, { credit_paid: 400, money_paid: 100 }),       // Paid Credit (of Premium Bundle credit) and Legacy Credit, the rest in cash
+    inv('cash', 100, { credit_paid: 0, money_paid: 100 }),        // money alone: as before
+    // 576: the longest credit name with a large amount, and one invoice of every other kind for the list
+    inv('long', 15000, { credit_paid: 15000, money_paid: 0 }),
+    inv('longmix', 15500, { credit_paid: 15000, money_paid: 500 }),
+    inv('unpaid', 80, { status: 'unpaid', paid_amount: 0, paid_at: null, credit_paid: 0, money_paid: 0 }),
+    inv('partcredit', 500, { status: 'partially_paid', paid_amount: 200, credit_paid: 150, money_paid: 50 }),
+    inv('partmoney', 300, { status: 'partially_paid', paid_amount: 100, credit_paid: 0, money_paid: 100 }),
+    inv('free', 0, { status: 'completed_foc', paid_amount: 0, credit_paid: 0, money_paid: 0 }),
+    inv('gone', 60, { status: 'cancelled', credit_paid: 0, money_paid: 60 }),
+    inv('back', 70, { status: 'refunded', credit_paid: 0, money_paid: 70 }),
   ],
   invoice_payments: [
     pay('p-credit', 'credit', 'pk-paid', 327),
@@ -70,6 +80,10 @@ const tables = {
     pay('p-returned', 'returned', 'pk-paid', 921),
     pay('p-kinds-1', 'kinds', 'other-paid', 300), pay('p-kinds-2', 'kinds', 'legacy', 100), pay('p-kinds-3', 'kinds', 'cash', 100),
     pay('p-cash', 'cash', 'cash', 100),
+    pay('p-long', 'long', 'promo', 15000),
+    pay('p-longmix-1', 'longmix', 'promo', 15000), pay('p-longmix-2', 'longmix', 'paynow', 500),
+    pay('p-partcredit-1', 'partcredit', 'promo', 150), pay('p-partcredit-2', 'partcredit', 'cash', 50),
+    pay('p-partmoney', 'partmoney', 'cash', 100), pay('p-gone', 'gone', 'cash', 60), pay('p-back', 'back', 'cash', 70),
   ],
   invoice_refunds: [
     { id: 'r-returned', invoice_id: 'returned', payment_id: 'p-returned', amount: 327, credit_returned: 327, created_at: T_BACK },
@@ -240,30 +254,53 @@ async function printed(page, html, picture) {
 try {
   const page = await openPage();
 
+  // ---- 576: the list, one row of every kind, and the filter buttons, wide and on a phone ----------------
+  {
+    const statuses = await page.evaluate(() => [...document.querySelectorAll('tbody tr')].map(r => [r.querySelector('td')?.innerText,
+      [...r.querySelectorAll('[data-testid="invoice-status-labels"] .badge')].map(b => b.innerText.trim() + ':' + [...b.classList].filter(c => c !== 'badge').join(''))]));
+    const of = id => statuses.find(x => x[0] === `INV-T-${id}`)?.[1];
+    ok('the list: every kind of invoice has its words and colour',
+      JSON.stringify(of('cash')) === '["Paid:badge-success"]' && JSON.stringify(of('credit')) === '["Redeem Products:badge-blue"]'
+      && JSON.stringify(of('mixed')) === '["Paid:badge-success","Redeem Products:badge-blue"]' && JSON.stringify(of('unpaid')) === '["Unpaid:badge-danger"]'
+      && JSON.stringify(of('partmoney')) === '["Partially Paid:badge-accent"]' && JSON.stringify(of('partcredit')) === '["Partially Paid:badge-accent","Redeem Products:badge-blue"]'
+      && JSON.stringify(of('free')) === '["FOC:badge-purple"]' && JSON.stringify(of('gone')) === '["Cancelled:badge-muted"]' && JSON.stringify(of('back')) === '["Refunded:badge-muted"]',
+      JSON.stringify(statuses));
+    const buttons = await page.evaluate(() => [...document.querySelectorAll('button.btn-sm')].map(b => b.innerText.trim()));
+    const from = buttons.indexOf('All');
+    ok('the filter buttons, in order', JSON.stringify(buttons.slice(from, from + 8)) === JSON.stringify(['All', 'Unpaid', 'Partially Paid', 'Paid', 'Redeem Products', 'FOC', 'Cancelled', 'Refunded']), JSON.stringify(buttons));
+    await page.screenshot({ path: '.invoice-test/browser/list-wide.png', fullPage: true });
+    // On a phone the table scrolls sideways: one picture of the buttons, one of the Status column
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.screenshot({ path: '.invoice-test/browser/list-390-buttons.png' });
+    await page.evaluate(() => { const w = document.querySelector('.table-wrap'); w.scrollIntoView({ block: 'start' }); w.scrollLeft = w.scrollWidth; });
+    await page.screenshot({ path: '.invoice-test/browser/list-390-status.png' });
+    await page.setViewportSize({ width: 1400, height: 1000 });
+  }
+
   // ---- The user's example: all of it from Credit Package credit --------------
   await view(page, 'credit');
   {
     const screen = await page.getByTestId('invoice-wallet-totals').innerText();
     ok('the screen: Subtotal, Discount, the credit\'s line, Total what it left, Paid in money',
-      /Subtotal\s+S\$327\.00/.test(screen) && /Discount\s+−S\$0\.00/.test(screen) && /Wallet — Credit Package\s+−S\$327\.00/.test(screen)
+      /Subtotal\s+S\$327\.00/.test(screen) && /Discount\s+−S\$0\.00/.test(screen) && /Redeem Products — Credit Package\s+−S\$327\.00/.test(screen)
         && /Total\s+S\$0\.00/.test(screen) && /Paid S\$0\.00/.test(screen), screen);
     const recorded = await page.locator('.invoice-payment-record').allInnerTexts();
     ok('the screen\'s Payments Recorded still lists the wallet payment, to correct it there',
-      recorded.length === 1 && recorded[0].includes('Wallet — Credit Package Paid') && recorded[0].includes('S$327.00'), JSON.stringify(recorded));
+      recorded.length === 1 && recorded[0].includes('Redeem Products — Credit Package Paid') && recorded[0].includes('S$327.00'), JSON.stringify(recorded));
     await page.locator('.modal').first().screenshot({ path: '.invoice-test/browser/wallet-screen-credit.png' });
   }
   let html = await print(page);
   for (const [n, half] of halves(html).entries()) {
     const copy = n === 0 ? 'customer copy' : 'office copy';
-    ok(`print, ${copy}: the totals read Subtotal, Discount, Wallet — Credit Package, Total S$0.00`,
-      JSON.stringify(tableRows(half, 'totals')) === JSON.stringify(['Subtotal | S$327.00', 'Discount | −S$0.00', 'Wallet — Credit Package | −S$327.00', 'Total | S$0.00']),
+    ok(`print, ${copy}: the totals read Subtotal, Discount, Redeem Products — Credit Package, Total S$0.00`,
+      JSON.stringify(tableRows(half, 'totals')) === JSON.stringify(['Subtotal | S$327.00', 'Discount | −S$0.00', 'Redeem Products — Credit Package | −S$327.00', 'Total | S$0.00']),
       JSON.stringify(tableRows(half, 'totals')));
     // The credit balance's breakdown keeps each name with its amount (&nbsp;, creditBalanceLine.mjs).
     const flat = half.replace(/&nbsp;/g, ' ');
     // 17 Nov 2026: the section is there even when credit paid everything: Paid S$0.00, Balance due S$0.00, no payment line.
     ok(`print, ${copy}: PAYMENT METHODS says Paid S$0.00 and Balance due S$0.00 (credit paid everything), and the credit balance stays`,
       JSON.stringify(tableRows(half, 'paytbl')) === JSON.stringify(['Paid | S$0.00', 'Balance due | S$0.00'])
-        && !half.includes('Wallet — Credit Package Paid') && flat.includes('Credit balance (as at 13 Nov 2026)')
+        && !half.includes('Redeem Products — Credit Package Paid') && flat.includes('Credit balance (as at 13 Nov 2026)')
         && flat.includes('Credit Package S$3381.00 · Premium Bundle S$7636.00') && flat.includes('<strong>S$11017.00</strong>'),
       (flat.match(/Credit balance[\s\S]{0,300}/) || [''])[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '));
   }
@@ -274,27 +311,27 @@ try {
   }
   let pdf = pdfText(await download(page, 'PDF', '.invoice-test/browser/wallet-credit.pdf'));
   ok('the PDF: the credit\'s line with an ASCII minus, Total S$0.00, no payment rows',
-    pdf.includes('(Wallet — Credit Package)') && pdf.includes('(-S$327.00)') && pdf.includes('(S$0.00)')
+    pdf.includes('(Redeem Products — Credit Package)') && pdf.includes('(-S$327.00)') && pdf.includes('(S$0.00)')
       // 17 Nov 2026: Paid S$0.00 and Balance due S$0.00 are rows of the totals, as on the print.
-      && !pdf.includes('PAYMENT METHODS') && !pdf.includes('Wallet — Credit Package Paid') && pdf.includes('(Paid)') && pdf.includes('(Balance due)'));
+      && !pdf.includes('PAYMENT METHODS') && !pdf.includes('Redeem Products — Credit Package Paid') && pdf.includes('(Paid)') && pdf.includes('(Balance due)'));
   await download(page, 'Image', '.invoice-test/browser/wallet-image-credit.png');
   let img = await imageTexts(page);
-  ok('the image: the same', img.includes('Wallet — Credit Package') && img.includes('-S$327.00') && img.includes('S$0.00')
-    && !img.includes('PAYMENT METHODS') && !img.some(t => t.startsWith('Wallet — Credit Package Paid')), JSON.stringify(img.filter(t => /Wallet|Total|S\$0/.test(t))));
+  ok('the image: the same', img.includes('Redeem Products — Credit Package') && img.includes('-S$327.00') && img.includes('S$0.00')
+    && !img.includes('PAYMENT METHODS') && !img.some(t => t.startsWith('Redeem Products — Credit Package Paid')), JSON.stringify(img.filter(t => /Wallet|Total|S\$0/.test(t))));
 
   // ---- Part credit, part money ------------------------------------------------
   await view(page, 'mixed');
   html = await print(page);
   for (const half of halves(html)) {
     ok('print: Total is what the credit left; PAYMENT METHODS lists the PayNow and Paid counts it alone',
-      JSON.stringify(tableRows(half, 'totals')) === JSON.stringify(['Subtotal | S$327.00', 'Discount | −S$0.00', 'Wallet — Credit Package | −S$200.00', 'Total | S$127.00'])
+      JSON.stringify(tableRows(half, 'totals')) === JSON.stringify(['Subtotal | S$327.00', 'Discount | −S$0.00', 'Redeem Products — Credit Package | −S$200.00', 'Total | S$127.00'])
         && JSON.stringify(tableRows(half, 'paytbl')) === JSON.stringify(['PayNow · 11/11/2026 | S$127.00', 'Paid | S$127.00', 'Balance due | S$0.00']),
       JSON.stringify([tableRows(half, 'totals'), tableRows(half, 'paytbl')]));
   }
   await printed(page, html, '.invoice-test/browser/wallet-print-mixed.png');
   pdf = pdfText(await download(page, 'PDF'));
   ok('the PDF: the credit line, Paid S$127.00, Total S$127.00, the PayNow row alone',
-    pdf.includes('(-S$200.00)') && pdf.includes('(PayNow · 11/11/2026)') && !pdf.includes('Wallet — Credit Package Paid ·')
+    pdf.includes('(-S$200.00)') && pdf.includes('(PayNow · 11/11/2026)') && !pdf.includes('Redeem Products — Credit Package Paid ·')
       && count(pdf, '(S$127.00)') === 3);
   {
     const screen = await page.getByTestId('invoice-wallet-totals').innerText();
@@ -305,7 +342,7 @@ try {
   await view(page, 'bonus');
   html = await print(page);
   ok('print: Credit Package Paid and Bonus are one line, S$350.00; the cash is the payment row',
-    halves(html).every(h => JSON.stringify(tableRows(h, 'totals')) === JSON.stringify(['Subtotal | S$400.00', 'Discount | −S$0.00', 'Wallet — Credit Package | −S$350.00', 'Total | S$50.00'])
+    halves(html).every(h => JSON.stringify(tableRows(h, 'totals')) === JSON.stringify(['Subtotal | S$400.00', 'Discount | −S$0.00', 'Redeem Products — Credit Package | −S$350.00', 'Total | S$50.00'])
       && JSON.stringify(tableRows(h, 'paytbl')) === JSON.stringify(['Cash · 11/11/2026 | S$50.00', 'Paid | S$50.00', 'Balance due | S$0.00'])),
     JSON.stringify(tableRows(halves(html)[0], 'totals')));
 
@@ -314,12 +351,12 @@ try {
   {
     const screen = await page.getByTestId('invoice-wallet-totals').innerText();
     ok('the screen: the line keeps the credit used, the note under it says what went back and when',
-      /Wallet — Credit Package\s+−S\$921\.00/.test(screen) && screen.includes('S$327.00 returned to wallet 12/11/2026') && /Total\s+S\$0\.00/.test(screen), screen);
+      /Redeem Products — Credit Package\s+−S\$921\.00/.test(screen) && screen.includes('S$327.00 returned to wallet 12/11/2026') && /Total\s+S\$0\.00/.test(screen), screen);
   }
   html = await print(page);
   for (const half of halves(html)) {
     ok('print: the note under the credit line; Total S$0.00; no money refunded, PAYMENT METHODS only Paid and Balance due at S$0.00',
-      JSON.stringify(tableRows(half, 'totals')) === JSON.stringify(['Subtotal | S$921.00', 'Discount | −S$0.00', 'Wallet — Credit Package | −S$921.00',
+      JSON.stringify(tableRows(half, 'totals')) === JSON.stringify(['Subtotal | S$921.00', 'Discount | −S$0.00', 'Redeem Products — Credit Package | −S$921.00',
         'S$327.00 returned to wallet 12/11/2026', 'Total | S$0.00'])
         // 17 Nov 2026: PAYMENT METHODS is there with Paid S$0.00 and Balance due S$0.00, and no money refunded.
         && JSON.stringify(tableRows(half, 'paytbl')) === JSON.stringify(['Paid | S$0.00', 'Balance due | S$0.00']) && !half.includes('Refunded'),
@@ -340,7 +377,7 @@ try {
   await view(page, 'returned');
   html = await print(page);
   ok('refunds unreadable: printed as before, the wallet payment and the refund under PAYMENT METHODS',
-    !html.includes('<tr class="wallet-line">') && count(html, 'Wallet — Credit Package Paid · 11/11/2026') === 2 && count(html, 'Refunded') === 2
+    !html.includes('<tr class="wallet-line">') && count(html, 'Redeem Products — Credit Package Paid · 11/11/2026') === 2 && count(html, 'Refunded') === 2
       && halves(html).every(h => tableRows(h, 'totals').at(-1) === 'Total | S$921.00'), JSON.stringify(tableRows(halves(html)[0], 'paytbl')));
   await page.evaluate(() => { window.__refundsError = false; });
 
@@ -349,7 +386,7 @@ try {
   html = await print(page);
   ok('print: Paid Credit with its source in brackets, then Legacy Credit, each its own line; cash the payment row',
     halves(html).every(h => JSON.stringify(tableRows(h, 'totals')) === JSON.stringify(['Subtotal | S$500.00', 'Discount | −S$0.00',
-      'Wallet — Paid Credit (Premium Bundle) | −S$300.00', 'Wallet — Legacy Credit | −S$100.00', 'Total | S$100.00'])
+      'Redeem Products — Paid Credit (Premium Bundle) | −S$300.00', 'Redeem Products — Legacy Credit | −S$100.00', 'Total | S$100.00'])
       && JSON.stringify(tableRows(h, 'paytbl')) === JSON.stringify(['Cash · 11/11/2026 | S$100.00', 'Paid | S$100.00', 'Balance due | S$0.00'])),
     JSON.stringify(tableRows(halves(html)[0], 'totals')));
   await printed(page, html, '.invoice-test/browser/wallet-print-kinds.png');
@@ -362,6 +399,37 @@ try {
   ok('print without wallet credit is as before: Total the invoice\'s, the cash and Paid under PAYMENT METHODS',
     !html.includes('<tr class="wallet-line">') && halves(html).every(h => JSON.stringify(tableRows(h, 'totals')) === JSON.stringify(['Subtotal | S$100.00', 'Discount | −S$0.00', 'Total | S$100.00'])
       && JSON.stringify(tableRows(h, 'paytbl')) === JSON.stringify(['Cash · 11/11/2026 | S$100.00', 'Paid | S$100.00', 'Balance due | S$0.00'])));
+
+  // ---- 576: the status word on every copy, and the longest credit line on one line ----------
+  const statusWord = h => (h.match(/<b class="statusword">([^<]*)<\/b>/) || [])[1];
+  for (const [id, word] of [['credit', 'REDEEM PRODUCTS'], ['mixed', 'PAID + REDEEM PRODUCTS'], ['cash', 'PAID'], ['long', 'REDEEM PRODUCTS'],
+    ['longmix', 'PAID + REDEEM PRODUCTS'], ['partcredit', 'PARTIALLY PAID + REDEEM PRODUCTS'], ['partmoney', 'PARTIALLY PAID'], ['free', 'FOC']]) {
+    await view(page, id);
+    const modalText = await page.locator('.modal').first().innerText();
+    html = await print(page);
+    ok(`print, ${id}: Status ${word}`, halves(html).every(h => statusWord(h) === word), JSON.stringify(halves(html).map(statusWord)));
+    pdf = pdfText(await download(page, 'PDF'));
+    ok(`the PDF, ${id}: Status: ${word}`, pdf.includes(`(Status: ${word})`), (pdf.match(/Status: [A-Z +]+/) || [''])[0]);
+    await download(page, 'Image');
+    img = await imageTexts(page);
+    ok(`the image, ${id}: Status: ${word}`, img.includes(`Status: ${word}`), JSON.stringify(img.filter(t => t.startsWith('Status'))));
+    const labels = await page.locator('.modal [data-testid="invoice-status-labels"]').first().innerText();
+    ok(`the opened ${id}: ${word.toLowerCase()}`, labels.replace(/\s+/g, ' ').toUpperCase().replace(/ \+ /g, ' + ') === word || labels.replace(/\s+/g, ' ').toUpperCase() === word.replace(' + ', ' '), labels);
+    void modalText;
+  }
+  for (const [id, label, amount, picture] of [['long', 'Redeem Products — Promotional/FOC Credit', 'S$15,000.00', 'long'], ['longmix', 'Redeem Products — Promotional/FOC Credit', 'S$15,000.00', 'longmix']]) {
+    await view(page, id);
+    html = await print(page);
+    const layout = await printed(page, html, `.invoice-test/browser/wallet-print-${picture}.png`);
+    ok(`laid out, ${id}: the long credit line is one line on both halves, the totals inside the half`, layout.length === 2
+      && layout.every(l => l.lines.length === 1 && l.lines[0].height < 20 && l.lines[0].text.startsWith(label) && l.totalsRight <= l.copyRight && !l.overflow), JSON.stringify(layout));
+    ok(`print, ${id}: the line reads ${label} −${amount}`, halves(html).every(h => tableRows(h, 'totals').some(r => r === `${label} | −S$15000.00`)), JSON.stringify(tableRows(halves(html)[0], 'totals')));
+    pdf = pdfText(await download(page, 'PDF', `.invoice-test/browser/wallet-${picture}.pdf`));
+    ok(`the PDF, ${id}: the long line in one string`, pdf.includes(`(${label})`) && pdf.includes('(-S$15000.00)'));
+    await download(page, 'Image', `.invoice-test/browser/wallet-image-${picture}.png`);
+    img = await imageTexts(page);
+    ok(`the image, ${id}: the long line in one piece`, img.includes(label) && img.includes('-S$15000.00'), JSON.stringify(img.filter(t => /Redeem|15000/.test(t))));
+  }
 
   ok('no browser errors', page.errors.length === 0, page.errors.join(' | '));
   await page.context().close();

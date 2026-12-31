@@ -68,3 +68,6 @@ export function purchasesBySource(balances: WalletBalances | null | undefined): 
   source: WalletSource; name: string;
   items: { name: string; invoiceNo: string | null; boughtOn: string | null; received: boolean; parts: [string, number][]; total: number }[];
 }[];
+
+/** 576: 'Wallet — Paid Credit' as 'Redeem Products — Paid Credit'; any other name as it is. */
+export function redeemProductsName(name: string | null | undefined): string;

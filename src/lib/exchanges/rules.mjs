@@ -86,7 +86,7 @@ export function exchangePaymentRowProblem(rows, allowedIds, instalmentId) {
     if (amount < 0) return 'A payment amount cannot be negative.';
     if (amount > 0 && !id) return `Choose a payment method for the ${money(amount)} entered, or remove that payment.`;
     if (id && id !== instalmentId && !allowed.has(id)) {
-      return 'Choose a payment method for each payment. Wallet credit cannot pay an exchange.';
+      return 'Choose a payment method for each payment. Redeem Products cannot pay an exchange.';
     }
   }
   return null;

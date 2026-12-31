@@ -203,7 +203,7 @@ export function returnProblem(f: ReturnForm, r: ReturnRental,
     return 'Give the reason for the discount. It stays on the invoice for staff and is never printed.';
   if (!(a.total > 0)) return 'The late fee after the discount must be more than S$0. Choose "No late fee" instead.';
   if (!f.paymentMethodId) return 'Choose how the late fee is paid.';
-  if ((ctx.walletMethodIds ?? []).includes(f.paymentMethodId)) return 'Wallet credit cannot pay a late fee. Choose another payment method.';
+  if ((ctx.walletMethodIds ?? []).includes(f.paymentMethodId)) return 'Redeem Products cannot pay a late fee. Choose another payment method.';
   if (needsStoreChoice(r) && !f.storeId) return 'Choose the store to invoice this late fee in: this rental has no store of its own.';
   return null;
 }

@@ -945,7 +945,7 @@ const ReportsPage: React.FC = () => {
         ]} />
       </div>}
       {['top_products', 'vouchers', 'promotions', 'specials'].includes(tab) && <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-        Line sales use discounted receipt shares and the recorded refund lines. Mixed cash and wallet refunds allocate only the external-money share proportionally. Invoiced quantities count invoices with receipts in this period; they are not a stock-return measure.
+        Line sales use discounted receipt shares and the recorded refund lines. Mixed cash and Redeem Products refunds allocate only the external-money share proportionally. Invoiced quantities count invoices with receipts in this period; they are not a stock-return measure.
       </p>}
       {tab === 'r_discounts' && <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
         Each line discount under its own type: Vouchers, Birthday and Staff (by the voucher's category), Manual and Percentage.
@@ -985,7 +985,7 @@ const ReportsPage: React.FC = () => {
               ))}
             </div>
             <p data-testid="wallet-note" style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 14 }}>
-              Purchases paid entirely with wallet credit are not counted here: the credit was counted when it was bought.
+              Purchases paid entirely with Redeem Products are not counted here: the credit was counted when it was bought.
             </p>
           </>
         );
@@ -1100,7 +1100,7 @@ const ReportsPage: React.FC = () => {
                             {' '}· {money(Number(staffSales.credited_as_creator))} is on invoices with no "Served by", credited to whoever created them</span>}
                         </div>
                         {Number(staffSales.wallet_credit_not_counted ?? 0) !== 0 && <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
-                          Not counted: {money(Number(staffSales.wallet_credit_not_counted))} of purchases paid with wallet credit — credit bought with money was counted when it was bought; adjusted and opening-balance credit was never revenue.
+                          Not counted: {money(Number(staffSales.wallet_credit_not_counted))} of purchases paid with Redeem Products — credit bought with money was counted when it was bought; adjusted and opening-balance credit was never revenue.
                         </div>}
                         {off && <div role="alert" className="alert alert-danger" style={{ marginTop: 8, marginBottom: 0 }}>
                           The staff total is {money(Number(staffSales.difference))} away from revenue for this period. Please report this.

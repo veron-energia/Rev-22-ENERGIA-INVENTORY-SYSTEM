@@ -715,6 +715,31 @@ test('453: Staff and the old Admin role see the full Profile and the Downline; D
   }
 });
 
+test('576: the Purchase timeline carries the same labels as the invoice list, and the box keeps the name Credit wallet', async () => {
+  const inv = (no, status, extra = {}) => ({ invoice_id: no, invoice_no: no, date: '2026-10-01T02:00:00Z', status, store: 'Fixture Store', total: 30, paid: 30,
+    is_topup: false, save_earth: 0, items: [], ...extra });
+  await mount('owner', b => {
+    b.handlers.customer_profile_stats = () => ({ purchases: 1, total_spend: 30, referred_count: 0, referrer_name: null });
+    b.handlers.customer_purchase_timeline = () => [
+      inv('INV-T576A', 'paid', { credit_paid: 30, money_paid: 0 }), inv('INV-T576B', 'paid', { credit_paid: 10, money_paid: 20 }),
+      inv('INV-T576C', 'completed_foc'), inv('INV-T576D', 'partially_paid', { credit_paid: 5, money_paid: 5 }),
+      inv('INV-T576E', 'paid'), inv('INV-T576F', 'unpaid'), inv('INV-T576G', 'cancelled')];
+  });
+  await click(button('Profile', row('Ada Tan')));
+  const labels = no => [...[...modal().querySelectorAll('span')].find(sp => sp.textContent === no).parentElement.parentElement
+    .querySelectorAll('[data-label]')].map(x => x.textContent);
+  assert.deepEqual(labels('INV-T576A'), ['Redeem Products']);
+  assert.deepEqual(labels('INV-T576B'), ['Paid', 'Redeem Products']);
+  assert.deepEqual(labels('INV-T576C'), ['FOC']);
+  assert.deepEqual(labels('INV-T576D'), ['Partially Paid', 'Redeem Products']);
+  assert.deepEqual(labels('INV-T576E'), ['Paid'], 'without the two numbers: the status alone');
+  assert.deepEqual(labels('INV-T576F'), ['Unpaid']);
+  assert.deepEqual(labels('INV-T576G'), ['Cancelled']);
+  await click(button('Close', modal()));
+  await click(button('View', row('Ada Tan')));
+  assert.ok(modal().textContent.includes('Credit wallet'), "the customer's box keeps its name");
+});
+
 test('453: an Inventory Manager keeps the Limited view: no figures, phone history, timeline or Downline, and none is asked for', async () => {
   await mount('invman');
   assert.ok(!document.querySelector('button[aria-label^="Downline of"]'), 'no row Downline');

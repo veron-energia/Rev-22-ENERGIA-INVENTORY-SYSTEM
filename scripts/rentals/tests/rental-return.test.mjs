@@ -88,7 +88,7 @@ test('charging: days only fewer, a rate above S$0, a discount with its reason, a
   assert.match(rr.returnProblem({ ...ok, discount: 'percentage', discountPercent: '101', discountReason: 'x' }, r, { today: TODAY }), /at most 100%/);
   assert.equal(rr.returnProblem({ ...ok, discount: 'percentage', discountPercent: '10', discountReason: 'Regular' }, r, { today: TODAY }), null);
   assert.match(rr.returnProblem({ ...ok, paymentMethodId: '' }, r, { today: TODAY }), /how the late fee is paid/);
-  assert.match(rr.returnProblem({ ...ok, paymentMethodId: 'wallet' }, r, { today: TODAY, walletMethodIds: ['wallet'] }), /Wallet credit cannot pay/);
+  assert.match(rr.returnProblem({ ...ok, paymentMethodId: 'wallet' }, r, { today: TODAY, walletMethodIds: ['wallet'] }), /Redeem Products cannot pay/);
   // Charging an on-time return is not asked: the choice is not shown.
   assert.equal(rr.returnProblem({ ...ok, returnedOn: '2026-10-01', rate: '' }, r, { today: TODAY }), null);
 });

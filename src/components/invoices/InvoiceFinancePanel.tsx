@@ -404,7 +404,7 @@ export function InvoiceFinancePanel({ invoiceId, canManage, role, payments, meth
       </>}
       {mode === 'refund' && options && <>
         {options.review_required && <p role="alert">Historical refunds need payment-source review before another refund can be recorded.</p>}
-        <p>Allocate the refund to invoice lines and original payment sources. Wallet portions return to their original credit source
+        <p>Allocate the refund to invoice lines and original payment sources. Redeem Products portions return to their original credit source
           (held back there while the package it came from is cancelled or refunded, or, if it was paid in full before, while its reopening
           waits for payment).</p>
         {Number(f?.refund_due) > 0 && options.benefits.length > 0 && <label><input type="checkbox" checked={benefitOverpayment} onChange={e => setBenefitOverpayment(e.target.checked)} /> Refund the correction overpayment from the selected unused benefits. Revoke their proportional unused value without reducing the corrected invoice charge again.</label>}

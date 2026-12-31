@@ -282,7 +282,7 @@ export const XeroExportButton: React.FC<{
           Refunds, including those made when an invoice is cancelled, are credit notes on the day the refund is recorded
           in the app, and a payment correction is dated the day it was made. So dates you have downloaded do not change afterwards.
           A cancellation alone returns no money: what is still held stays as received until its refund is recorded.
-          Payments with wallet credit are left out (no new money came in). These totals can differ from the Sales report,
+          Payments with Redeem Products are left out (no new money came in). These totals can differ from the Sales report,
           which leaves cancelled and refunded invoices out.
         </div>
         <div className="form-grid-2">
