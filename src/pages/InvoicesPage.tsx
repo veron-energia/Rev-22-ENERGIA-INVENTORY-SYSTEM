@@ -16,7 +16,7 @@ import { useAuth } from '../context/AuthContext';
 import DocumentLinksPanel from '../components/DocumentLinksPanel';
 import {
   Invoice, InvoiceItem, InvoicePayment, Store, Product,
-  PaymentMethod, StoreProductPrice, InvoiceStatus, INVOICE_STATUS_LABELS, Voucher, Promotion, PromotionChoiceGroup, PromotionChoiceOption, isOwnerOrManager, isOwner, Profile, SERVICE_STAFF_ROLES, ROLE_LABELS,
+  PaymentMethod, StoreProductPrice, Voucher, Promotion, PromotionChoiceGroup, PromotionChoiceOption, isOwnerOrManager, isOwner, Profile, SERVICE_STAFF_ROLES, ROLE_LABELS,
   VOUCHER_CATEGORY_LABELS, BIRTHDAY_RULE_LABELS } from '../types';
 import { DISCOUNT_CHOICE_LABELS, discountChoicesFor, voucherCategory, isVoucherChoice, lineMoney, invoiceTotals,
   lineDiscountPayload, lineDiscountProblem, restoreLineDiscount, switchDiscount, withQuantity, printedLineDiscount, birthdayProblem, formatPercent,

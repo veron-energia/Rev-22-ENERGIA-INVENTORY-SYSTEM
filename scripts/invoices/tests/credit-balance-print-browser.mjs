@@ -15,7 +15,7 @@
 // 443 (the Owner, 21 Oct 2026, CREDIT-SPLIT-1..14), for a customer whose
 // balance has sources (Ann keeps the categories alone, as a server before 443
 // answers): the line reads Credit Package · Premium Bundle · Other; a past
-// 'Wallet — Paid Credit' payment of Premium Bundle credit carries the source
+// 'Redeem Products — Paid Credit' payment of Premium Bundle credit carries the source
 // in brackets on screen, in the print, the PDF, the image, the payment
 // correction and the guided refund, and no copy goes out before the sources
 // are in (a slow answer; a reload after another tab's payment); Record
@@ -76,10 +76,10 @@ const tables = {
   store_inventory: [{ store_id: 'store', product_id: 'socks', current_qty: 100 }],
   payment_methods: [
     { id: 'cash', name: 'Cash', ...common }, { id: 'bank', name: 'Bank Transfer', ...common },
-    { id: 'wallet-paid', name: 'Wallet — Paid Credit', is_wallet_credit: true, wallet_category: 'paid', is_system: true, ...common },
-    { id: 'wallet-bonus', name: 'Wallet — Bonus Credit', is_wallet_credit: true, wallet_category: 'bonus', is_system: true, ...common },
+    { id: 'wallet-paid', name: 'Redeem Products — Paid Credit', is_wallet_credit: true, wallet_category: 'paid', is_system: true, ...common },
+    { id: 'wallet-bonus', name: 'Redeem Products — Bonus Credit', is_wallet_credit: true, wallet_category: 'bonus', is_system: true, ...common },
     // A wallet method since switched off: payments taken with it still came from the wallet.
-    { id: 'wallet-old', name: 'Wallet — Old Credit', is_wallet_credit: true, wallet_category: 'legacy', is_system: true, ...common, is_active: false },
+    { id: 'wallet-old', name: 'Redeem Products — Old Credit', is_wallet_credit: true, wallet_category: 'legacy', is_system: true, ...common, is_active: false },
   ],
   promotions: [], promotion_store_prices: [], promotion_choice_groups: [], promotion_choice_options: [], promotion_items: [],
   invoice_promotion_selections: [], invoice_revisions: [], invoice_service_staff: [], warehouses: [],
@@ -549,7 +549,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.modal')?.innerText.includes('INV-T-cash'));
   ok('while its payments load, Print, PDF, Image, WhatsApp and Email are off',
     (await copyButtonsOff(page)).every(off => off === true), JSON.stringify(await copyButtonsOff(page)));
-  ok('and the payments of the invoice before are not on screen', !(await page.locator('.modal').innerText()).includes('Wallet — Paid Credit'));
+  ok('and the payments of the invoice before are not on screen', !(await page.locator('.modal').innerText()).includes('Redeem Products — Paid Credit'));
   const printsBefore = await page.evaluate(() => window.__printed.length);
   await page.evaluate(() => modalButton('Print').click());
   await page.waitForTimeout(100);
@@ -560,7 +560,7 @@ try {
     Date.now() - openedAt >= 1400 && (await copyButtonsOff(page)).every(off => off === false), JSON.stringify(await copyButtonsOff(page)));
   html = await print(page);
   ok('and the copy is made from this invoice\'s payments alone',
-    html.includes('INV-T-cash') && !html.includes('Wallet — Paid Credit') && !html.includes('Credit balance') && count(html, '<strong>S$100.00</strong>') === 2);
+    html.includes('INV-T-cash') && !html.includes('Redeem Products — Paid Credit') && !html.includes('Credit balance') && count(html, '<strong>S$100.00</strong>') === 2);
   await page.evaluate(() => { window.__paysDelay = 0; });
 
   // ---- Correct / Edit Invoice wait for the invoice's own rows too ---------------
@@ -627,7 +627,7 @@ try {
       && JSON.stringify(await buttonState(page, 'Correct Invoice')) === JSON.stringify({ disabled: false, title: CORRECT_TITLE }));
   html = await print(page);
   ok('and the copy is the invoice as it is now: its wallet payment, S$0.00 left, its own Bill To',
-    count(html, 'Wallet — Paid Credit') === 2 && count(html, LABEL) === 2 && count(html, '<strong>S$0.00</strong>') === 6 /* 17 Nov 2026: the credit line, Paid and Balance due, all S$0.00, on each half */
+    count(html, 'Redeem Products — Paid Credit') === 2 && count(html, LABEL) === 2 && count(html, '<strong>S$0.00</strong>') === 6 /* 17 Nov 2026: the credit line, Paid and Balance due, all S$0.00, on each half */
       && count(html, 'Ann Credit (Ann Source)') === 2, (html.match(/Ann Credit \([^)]*\)/) || [''])[0]);
   await page.evaluate(() => {
     window.__paysDelay = 0; window.__billTo = {};
@@ -680,7 +680,7 @@ try {
       && JSON.stringify(await buttonState(page, 'Correct Invoice')) === JSON.stringify({ disabled: false, title: CORRECT_TITLE }));
   html = await print(page);
   ok('and the copy is the invoice as it is now: paid, from the wallet, with the S$250.00 left after it',
-    count(html, '<b class="statusword">PAID</b>') === 2 && count(html, 'Wallet — Paid Credit') === 2
+    count(html, '<b class="statusword">REDEEM PRODUCTS</b>') === 2 && count(html, 'Redeem Products — Paid Credit') === 2
       && count(html, LABEL) === 2 && count(html, '<strong>S$250.00</strong>') === 2, (html.match(/statusword">[^<]*/) || [''])[0]);
   await page.evaluate(() => {
     window.__slowFor = {};
@@ -1294,14 +1294,14 @@ try {
   // ---- 443: Credit Package and Premium Bundle credit kept apart -----------------
   // (the Owner, 21 Oct 2026, CREDIT-SPLIT-1..14). Eve's balance has sources, as
   // a server with 443 answers; Ann's keeps the categories alone (before 443).
-  // Eve's paid invoice was paid partly through 'Wallet — Paid Credit' from
+  // Eve's paid invoice was paid partly through 'Redeem Products — Paid Credit' from
   // Premium Bundle credit (before 443; invoice_payment_credit_sources says so)
-  // and partly through 'Wallet — Credit Package Paid'.
+  // and partly through 'Redeem Products — Credit Package Paid'.
   const wm = (id, name, cat, source) => ({ id, name, is_wallet_credit: true, wallet_category: cat, wallet_source: source, is_system: true, ...common });
-  tables.payment_methods.push(wm('wallet-pk-paid', 'Wallet — Credit Package Paid', 'paid', 'credit_package'),
-    wm('wallet-pk-bonus', 'Wallet — Credit Package Bonus', 'bonus', 'credit_package'),
-    wm('wallet-pb-paid', 'Wallet — Premium Bundle Paid', 'paid', 'premium_bundle'),
-    wm('wallet-pb-bonus', 'Wallet — Premium Bundle Bonus', 'bonus', 'premium_bundle'));
+  tables.payment_methods.push(wm('wallet-pk-paid', 'Redeem Products — Credit Package Paid', 'paid', 'credit_package'),
+    wm('wallet-pk-bonus', 'Redeem Products — Credit Package Bonus', 'bonus', 'credit_package'),
+    wm('wallet-pb-paid', 'Redeem Products — Premium Bundle Paid', 'paid', 'premium_bundle'),
+    wm('wallet-pb-bonus', 'Redeem Products — Premium Bundle Bonus', 'bonus', 'premium_bundle'));
   tables.customers.push({ id: 'eve', full_name: 'Eve Sources', phone: '+61491570811', email: 'eve@example.com', ...common },
     { id: 'fay', full_name: 'Fay Nothing', phone: '+61491570812', ...common });
   for (const i of [inv('eve-paid', 'eve'), inv('eve-part', 'eve', { status: 'partially_paid', paid_amount: 60 }),
@@ -1330,11 +1330,11 @@ try {
   const PLAN = { invoice_no: 'INV-T-eve-paid', action: 'refund_full', refund_amount: 100, refund_due: 0,
     window: { created_on: '2026-09-30', deadline: '2026-10-05', within: true, days_remaining: 3, override_required: false, creation_reliable: true },
     lines: [{ invoice_item_id: 'line-eve-paid', name: 'Long Energia Socks', line_kind: 'product', quantity: 1, selected_quantity: 1, amount: 100 }],
-    stock: [], sources: [{ payment_id: 'pay-eve-1', method: 'Wallet — Paid Credit', wallet: true, amount: 40 },
-      { payment_id: 'pay-eve-2', method: 'Wallet — Credit Package Paid', wallet: true, amount: 60 }],
+    stock: [], sources: [{ payment_id: 'pay-eve-1', method: 'Redeem Products — Paid Credit', wallet: true, amount: 40 },
+      { payment_id: 'pay-eve-2', method: 'Redeem Products — Credit Package Paid', wallet: true, amount: 60 }],
     overrides_required: [], blockers: [], summary: ['Test plan'], requires_override: false, blocked: false, plan_hash: 'h443', status: 'paid',
-    effects: { money_returned: { total: 100, destinations: [{ payment_id: 'pay-eve-1', method: 'Wallet — Paid Credit', wallet: true, amount: 40 },
-      { payment_id: 'pay-eve-2', method: 'Wallet — Credit Package Paid', wallet: true, amount: 60 }] },
+    effects: { money_returned: { total: 100, destinations: [{ payment_id: 'pay-eve-1', method: 'Redeem Products — Paid Credit', wallet: true, amount: 40 },
+      { payment_id: 'pay-eve-2', method: 'Redeem Products — Credit Package Paid', wallet: true, amount: 60 }] },
       benefits: [], stock_returned: [], overrides: [], rewards: { withdrawn: [], kept: [] } } };
   const set443 = (p, extra = {}) => p.evaluate(([a, s, plan, x]) => {
     window.__availFor = a; window.__paySources = s; window.__plans = { 'eve-paid': { refund_full: plan } }; Object.assign(window, x);
@@ -1343,7 +1343,7 @@ try {
   const walletOptions = async (p, n = 0) => {
     await p.getByRole('button', { name: 'Payment method', exact: true }).nth(n).click();
     const list = await p.locator('[role="listbox"][aria-label="Payment method"] [role="option"]')
-      .evaluateAll(bs => bs.map(b => [b.textContent, b.disabled]).filter(([t]) => t.startsWith('Wallet')));
+      .evaluateAll(bs => bs.map(b => [b.textContent, b.disabled]).filter(([t]) => t.startsWith('Redeem Products')));
     await p.getByRole('combobox', { name: 'Search payment method' }).press('Escape');
     return list;
   };
@@ -1355,7 +1355,7 @@ try {
   const notes = p => p.locator('.modal p[role="note"]').allInnerTexts();
   const flat = h => h.replace(/&nbsp;/g, ' ');
   const BREAKDOWN = 'Credit Package S$330.00 · Premium Bundle S$265.00 · Other S$70.00';
-  const BRACKETED = 'Wallet — Paid Credit (Premium Bundle)';
+  const BRACKETED = 'Redeem Products — Paid Credit (Premium Bundle)';
 
   {
     const p = await openPage(owner);
@@ -1363,14 +1363,14 @@ try {
     await view(p, 'eve-paid');
     let text = await p.locator('.modal').innerText();
     ok('443: a past Paid Credit payment of Premium Bundle credit shows its source on screen; a Credit Package payment needs none',
-      text.includes(`${BRACKETED} · `) && text.includes('Wallet — Credit Package Paid · ') && !text.includes('Wallet — Credit Package Paid ('), text);
+      text.includes(`${BRACKETED} · `) && text.includes('Redeem Products — Credit Package Paid · ') && !text.includes('Redeem Products — Credit Package Paid ('), text);
     html = await print(p);
     // 13 Nov 2026 (wallet-credit-lines-browser.mjs): wallet credit is a line under Discount on every copy, so the
-    // bracket goes with it there and a Credit Package payment is 'Wallet — Credit Package'; PAYMENT METHODS lists
+    // bracket goes with it there and a Credit Package payment is 'Redeem Products — Credit Package'; PAYMENT METHODS lists
     // money only.
     ok('443: both printed halves carry the bracket, on the credit\'s line under Discount',
-      count(html, `<td>${BRACKETED}</td><td class="r">−S$40.00</td>`) === 2 && count(html, '<td>Wallet — Credit Package</td><td class="r">−S$60.00</td>') === 2
-        && count(html, `${BRACKETED} · `) === 0 && count(html, 'Wallet — Credit Package Paid · ') === 0);
+      count(html, `<td>${BRACKETED}</td><td class="r">−S$40.00</td>`) === 2 && count(html, '<td>Redeem Products — Credit Package</td><td class="r">−S$60.00</td>') === 2
+        && count(html, `${BRACKETED} · `) === 0 && count(html, 'Redeem Products — Credit Package Paid · ') === 0);
     ok('443: the printed credit line reads Credit Package · Premium Bundle · Other',
       count(flat(html), BREAKDOWN) === 2 && count(html, '<strong>S$665.00</strong>') === 2 && !flat(html).includes('Paid S$570.00'),
       (flat(html).match(/Credit Package S\$[^<]*/) || [''])[0]);
@@ -1399,7 +1399,7 @@ try {
     const review = await dlg.locator('.invoice-guided-review').innerText();
     ok('443: the guided refund names the credit it gives back as the invoice does',
       review.includes(`S$40.00 to ${BRACKETED} — back to the credit it was paid from (held back there while that package is cancelled`)
-        && review.includes('S$60.00 to Wallet — Credit Package Paid — back to the credit it was paid from (held back there while that package is cancelled'), review);
+        && review.includes('S$60.00 to Redeem Products — Credit Package Paid — back to the credit it was paid from (held back there while that package is cancelled'), review);
     // Leave it without recording anything: Escape, and yes to discarding the reason typed.
     p.once('dialog', d => d.accept());
     await p.keyboard.press('Escape');
@@ -1411,12 +1411,12 @@ try {
     const opts = await walletOptions(p);
     ok('443: Record Payment lists the wallet methods Credit Package first, each with what it can pay of this invoice, off at nothing',
       JSON.stringify(opts) === JSON.stringify([
-        ['Wallet — Credit Package Paid — S$100.00 available (S$300.00 held)', false],
-        ['Wallet — Credit Package Bonus — S$0.00 available (S$30.00 held)', true],
-        ['Wallet — Premium Bundle Paid — S$100.00 available (S$200.00 held)', false],
-        ['Wallet — Premium Bundle Bonus — S$50.00 available', false],
-        ['Wallet — Paid Credit — S$70.00 available', false],
-        ['Wallet — Bonus Credit — S$0.00 available', true]]), JSON.stringify(opts));
+        ['Redeem Products — Credit Package Paid — S$100.00 available (S$300.00 held)', false],
+        ['Redeem Products — Credit Package Bonus — S$0.00 available (S$30.00 held)', true],
+        ['Redeem Products — Premium Bundle Paid — S$100.00 available (S$200.00 held)', false],
+        ['Redeem Products — Premium Bundle Bonus — S$50.00 available', false],
+        ['Redeem Products — Paid Credit — S$70.00 available', false],
+        ['Redeem Products — Bonus Credit — S$0.00 available', true]]), JSON.stringify(opts));
     const summary = await p.locator('[data-testid="wallet-summary"]').innerText();
     ok('443: the wallet under the form is by source, and the wrong Bonus-first note is gone',
       summary.includes('Wallet: S$665.00 held — Credit Package S$330.00 (Paid S$300.00, Bonus S$30.00) · Premium Bundle S$265.00 (Paid S$200.00, Bonus S$50.00, Legacy S$15.00) · Other S$70.00 (Paid S$70.00)')
@@ -1424,7 +1424,7 @@ try {
     ok('443: no reminder before a method is chosen', (await notes(p)).length === 0);
     await chooseMethod(p, 0, 'Premium Bundle Paid');
     ok('443: a Premium Bundle row is told Credit Package credit is used first by default',
-      JSON.stringify(await notes(p)) === JSON.stringify(['Credit Package credit can pay S$100.00 of this invoice (Wallet — Credit Package Paid) and is used first by default. Keep Premium Bundle credit only if the customer asks for it.']),
+      JSON.stringify(await notes(p)) === JSON.stringify(['Credit Package credit can pay S$100.00 of this invoice (Redeem Products — Credit Package Paid) and is used first by default. Keep Premium Bundle credit only if the customer asks for it.']),
       JSON.stringify(await notes(p)));
     // One row per source (CREDIT-SPLIT-7): Credit Package credit on the first row for all it can pay, Premium Bundle on the second.
     await chooseMethod(p, 0, 'Credit Package Paid');
@@ -1435,14 +1435,14 @@ try {
       JSON.stringify(await notes(p)));
     await p.locator('.modal input[placeholder="Amount"]').first().fill('40');
     ok('443: with part of it on another row, the reminder quotes what is left',
-      JSON.stringify(await notes(p)) === JSON.stringify(['Credit Package credit can pay S$60.00 more of this invoice (Wallet — Credit Package Paid) and is used first by default. Keep Premium Bundle credit only if the customer asks for it.']),
+      JSON.stringify(await notes(p)) === JSON.stringify(['Credit Package credit can pay S$60.00 more of this invoice (Redeem Products — Credit Package Paid) and is used first by default. Keep Premium Bundle credit only if the customer asks for it.']),
       JSON.stringify(await notes(p)));
 
     // ---- Never another customer's figures once the invoice's customer changes
     const setCustomer = (id, cust) => p.evaluate(([i, c]) => {
       const ix = window.__tables.invoices.findIndex(x => x.id === i); window.__tables.invoices[ix] = { ...window.__tables.invoices[ix], customer_id: c };
     }, [id, cust]);
-    const EVE_OFFER = 'Wallet — Credit Package Paid — S$100.00 available (S$300.00 held)';
+    const EVE_OFFER = 'Redeem Products — Credit Package Paid — S$100.00 available (S$300.00 held)';
     // Closing the invoice with the payment above still being entered asks first: yes, discard it.
     p.once('dialog', d => d.accept());
     await view(p, 'eve-moves');
@@ -1492,11 +1492,11 @@ try {
     ok('443: they come on once the sources answer', Date.now() - openedAt443 >= 2400);
     html = await print(p);
     ok('443: the copy made the moment they come on carries the bracket on both halves', count(html, `<td>${BRACKETED}</td>`) === 2,
-      (html.match(/<td>Wallet — Paid Credit[^<]*<\/td>/) || [''])[0]);
+      (html.match(/<td>Redeem Products — Paid Credit[^<]*<\/td>/) || [''])[0]);
     pdf = await downloadText(p, 'PDF');
     ok('443: and so does the PDF', pdf.includes('Paid Credit (Premium Bundle)'));
     // A reload of the open invoice (another tab records the rest through
-    // 'Wallet — Paid Credit' from Premium Bundle credit): the new payment's
+    // 'Redeem Products — Paid Credit' from Premium Bundle credit): the new payment's
     // source is read again, slowly; the copies wait for it.
     await view(p, 'eve-part');
     await p.evaluate(t0 => {
@@ -1514,8 +1514,8 @@ try {
     html = await print(p);
     ok('443: after the reload, the payment just recorded prints with its source',
       Date.now() - reloadAt443 >= 2400 && count(html, `<td>${BRACKETED}</td><td class="r">−S$40.00</td>`) === 2
-        && count(html, '<td>Wallet — Credit Package</td><td class="r">−S$60.00</td>') === 2,
-      (html.match(/<td>Wallet — Paid Credit[^<]*<\/td>/) || [''])[0]);
+        && count(html, '<td>Redeem Products — Credit Package</td><td class="r">−S$60.00</td>') === 2,
+      (html.match(/<td>Redeem Products — Paid Credit[^<]*<\/td>/) || [''])[0]);
     ok('no browser errors (443, slow sources)', p.errors.length === 0, p.errors.join(' | '));
     await p.context().close();
   }

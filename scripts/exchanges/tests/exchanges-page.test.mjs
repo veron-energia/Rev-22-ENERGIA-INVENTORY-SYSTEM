@@ -141,7 +141,7 @@ function makeFixture() {
     methods: [
       { id: 'm-cash', name: 'Cash', is_active: true, deleted_at: null, is_wallet_credit: false },
       { id: 'm-card', name: 'Card', is_active: true, deleted_at: null, is_wallet_credit: false },
-      { id: 'm-w1', name: 'Wallet — Exchange Credit', is_active: true, deleted_at: null, is_wallet_credit: true },
+      { id: 'm-w1', name: 'Redeem Products — Exchange Credit', is_active: true, deleted_at: null, is_wallet_credit: true },
       { id: 'm-w2', name: 'Wallet — Paid Credit', is_active: true, deleted_at: null, is_wallet_credit: true },
     ],
     promotions: [
@@ -372,7 +372,7 @@ test('a product exchange with a top-up offers no Wallet method, and keeps the in
   const sel = paymentSelects()[0];
   const names = [...sel.options].map(o => o.textContent);
   assert.ok(names.includes('Cash') && names.includes('Card'), names.join('|'));
-  assert.ok(!names.some(n => n.startsWith('Wallet')), `a Wallet method is offered: ${names.join('|')}`);
+  assert.ok(!names.some(n => /^(Redeem Products|Wallet)/.test(n)), `a credit method is offered: ${names.join('|')}`);
   assert.ok(names.includes('Instalment'), 'product exchanges keep their instalment');
   assert.equal(sel.value, 'm-cash', 'the first payment defaults to a normal method');
 });
@@ -428,7 +428,7 @@ test('a whole bundle shows the server\'s figures, and is paid exactly, now, by a
   await click(button('Add payment', modal()));
   const sel = paymentSelects()[0];
   const names = [...sel.options].map(o => o.textContent);
-  assert.ok(!names.some(n => n.startsWith('Wallet')), `a Wallet method is offered: ${names.join('|')}`);
+  assert.ok(!names.some(n => /^(Redeem Products|Wallet)/.test(n)), `a credit method is offered: ${names.join('|')}`);
   assert.ok(!names.includes('Instalment'), 'a whole bundle is not paid by instalment');
   const amount = modal().querySelector('input[placeholder="Amount"]');
   assert.equal(amount.value, '110');

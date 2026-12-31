@@ -154,7 +154,7 @@ const PaymentMethodsPage: React.FC = () => {
             rows={rows} filename="payment-methods" sheetName="Payment Methods"
             columns={[
               { header: 'Method', value: (m: any) => m.name },
-              { header: 'Wallet', value: (m: any) => m.is_wallet_credit ? 'Redeem Products' : 'Normal' },
+              { header: 'Type', value: (m: any) => m.is_wallet_credit ? 'Redeem Products' : 'Normal' },
               { header: 'System', value: (m: any) => m.is_system ? 'System' : '' },
               { header: 'Status', value: (m: any) => m.is_active ? 'Active' : 'Inactive' },
             ]} />
