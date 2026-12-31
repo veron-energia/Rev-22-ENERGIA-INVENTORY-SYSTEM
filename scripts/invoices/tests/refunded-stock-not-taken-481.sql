@@ -368,7 +368,7 @@ begin
   insert into t481 values ('own', own), ('store', st), ('store2', st2), ('pm', pm), ('v', v), ('lv', lv), ('cp', cp),
     ('svc', svc), ('prod', prod), ('prm', prm), ('wh', wh), ('cpp', cpp),
     -- the wallet method that spends Credit Package paid credit (443's)
-    ('wallet', (select id from payment_methods where name = 'Wallet — Credit Package Paid' and is_wallet_credit and deleted_at is null));
+    ('wallet', (select id from payment_methods where name = 'Redeem Products — Credit Package Paid' and is_wallet_credit and deleted_at is null));
   perform pg_temp.t481_check(pg_temp.t481_id('wallet') is not null, 'setup: the wallet method (443) is there');
 end $$;
 -- A S$50 blind box as the real ones are made (483: one choice group whose

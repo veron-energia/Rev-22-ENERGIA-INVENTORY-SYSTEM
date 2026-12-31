@@ -117,8 +117,8 @@ begin
     values ('T544 Package S$300', 300, 300, false, true, true, false) returning id into pk;
   insert into credit_package_stores(package_id, store_id) values (pk, st);
   insert into t544 values ('own', own), ('store', st), ('wh', wh), ('pm', pm), ('sp', sp), ('cp', cp), ('pb', pb), ('pk', pk),
-    ('bwallet', (select id from payment_methods where name = 'Wallet — Premium Bundle Paid' and is_wallet_credit and deleted_at is null)),
-    ('kwallet', (select id from payment_methods where name = 'Wallet — Credit Package Paid' and is_wallet_credit and deleted_at is null));
+    ('bwallet', (select id from payment_methods where name = 'Redeem Products — Premium Bundle Paid' and is_wallet_credit and deleted_at is null)),
+    ('kwallet', (select id from payment_methods where name = 'Redeem Products — Credit Package Paid' and is_wallet_credit and deleted_at is null));
   -- The 'other' paid method (production: 'Wallet — Paid Credit'); a copy without it gets one.
   select id into v from payment_methods
    where is_wallet_credit and deleted_at is null and is_active and wallet_category = 'paid'

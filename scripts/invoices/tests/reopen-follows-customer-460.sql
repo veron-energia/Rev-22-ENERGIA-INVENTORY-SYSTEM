@@ -355,7 +355,7 @@ begin
   svc := (upsert_therapy_service(null, 'T460-SESSION', 'T460 Session', 20, 30, 'per_hours', 1, 5, null, true, null) ->> 'id')::uuid;
   perform set_therapy_service_store(svc, pg_temp.t460_id('store'), true, null);
   insert into t460 values ('svc', svc),
-    ('wallet', (select id from payment_methods where name = 'Wallet — Credit Package Paid' and is_wallet_credit and deleted_at is null));
+    ('wallet', (select id from payment_methods where name = 'Redeem Products — Credit Package Paid' and is_wallet_credit and deleted_at is null));
   perform pg_temp.t460_check(pg_temp.t460_id('svc') is not null and pg_temp.t460_id('wallet') is not null, 'setup: the session or the wallet method');
 end $$;
 

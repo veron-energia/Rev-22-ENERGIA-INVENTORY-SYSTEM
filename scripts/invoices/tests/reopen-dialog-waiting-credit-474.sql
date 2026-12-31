@@ -214,8 +214,8 @@ begin
   perform set_therapy_service_store(svc5, st, true, null);
   insert into t474 values ('own', own), ('store', st), ('store2', st2), ('pm', pm), ('v', v), ('cp', cp), ('cpb', cpb), ('pbv', pbv),
     ('svc', svc), ('svc5', svc5),
-    ('wallet', (select id from payment_methods where name = 'Wallet — Credit Package Paid' and is_wallet_credit and deleted_at is null)),
-    ('bwallet', (select id from payment_methods where name = 'Wallet — Premium Bundle Paid' and is_wallet_credit and deleted_at is null));
+    ('wallet', (select id from payment_methods where name = 'Redeem Products — Credit Package Paid' and is_wallet_credit and deleted_at is null)),
+    ('bwallet', (select id from payment_methods where name = 'Redeem Products — Premium Bundle Paid' and is_wallet_credit and deleted_at is null));
   perform pg_temp.t474_check(pg_temp.t474_id('wallet') is not null and pg_temp.t474_id('bwallet') is not null, 'setup: the wallet methods (443) are there');
 end $$;
 

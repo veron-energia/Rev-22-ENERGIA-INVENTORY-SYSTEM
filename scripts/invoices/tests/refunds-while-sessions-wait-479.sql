@@ -444,8 +444,8 @@ begin
   perform set_product_prices(st, prod, 40, 40, 'available');
   insert into t479 values ('own', own), ('store', st), ('store2', st2), ('pm', pm), ('v', v), ('cp', cp), ('cpb', cpb), ('pbv', pbv),
     ('svc', svc), ('svc5', svc5), ('prod', prod),
-    ('wallet', (select id from payment_methods where name = 'Wallet — Credit Package Paid' and is_wallet_credit and deleted_at is null)),
-    ('bwallet', (select id from payment_methods where name = 'Wallet — Premium Bundle Paid' and is_wallet_credit and deleted_at is null));
+    ('wallet', (select id from payment_methods where name = 'Redeem Products — Credit Package Paid' and is_wallet_credit and deleted_at is null)),
+    ('bwallet', (select id from payment_methods where name = 'Redeem Products — Premium Bundle Paid' and is_wallet_credit and deleted_at is null));
   perform pg_temp.t479_check(pg_temp.t479_id('wallet') is not null and pg_temp.t479_id('bwallet') is not null, 'setup: the wallet methods (443) are there');
 end $$;
 

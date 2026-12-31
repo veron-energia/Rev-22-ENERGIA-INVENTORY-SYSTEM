@@ -293,10 +293,10 @@ begin
   insert into t461 values
     ('s30', (upsert_therapy_service(null, 'T461-S30', 'T461 Session 30', 30, 30, 'per_hours', 1, 5, null, true, null) ->> 'id')::uuid),
     ('s56', (upsert_therapy_service(null, 'T461-S56', 'T461 Session 56', 56, 30, 'per_hours', 1, 5, null, true, null) ->> 'id')::uuid),
-    ('wallet', (select id from payment_methods where name = 'Wallet — Credit Package Paid' and is_active));
+    ('wallet', (select id from payment_methods where name = 'Redeem Products — Credit Package Paid' and is_active));
   perform set_therapy_service_store(pg_temp.t461_id('s30'), st, true, null);
   perform set_therapy_service_store(pg_temp.t461_id('s56'), st, true, null);
-  if pg_temp.t461_id('wallet') is null then raise exception 'FIXTURE: no "Wallet — Credit Package Paid" payment method'; end if;
+  if pg_temp.t461_id('wallet') is null then raise exception 'FIXTURE: no "Redeem Products — Credit Package Paid" payment method'; end if;
 end $$;
 
 -- ── The app's calls ─────────────────────────────────────────────────────────

@@ -254,8 +254,8 @@ $$ select 'Only an Owner or Manager can correct this invoice. Staff can correct 
 insert into public.app_settings(id) values (true) on conflict do nothing;
 -- A wallet method that pays from the customer's own ("other") Bonus credit, as production has (82).
 insert into public.payment_methods (name, is_active, is_wallet_credit, wallet_category, is_system)
-select 'Wallet — Bonus Credit', true, true, 'bonus', true
- where not exists (select 1 from public.payment_methods m where m.name = 'Wallet — Bonus Credit' and m.deleted_at is null);
+select 'Redeem Products — Bonus Credit', true, true, 'bonus', true
+ where not exists (select 1 from public.payment_methods m where m.name = 'Redeem Products — Bonus Credit' and m.deleted_at is null);
 do $$
 declare o uuid := gen_random_uuid(); m uuid := gen_random_uuid(); s uuid := gen_random_uuid(); im uuid := gen_random_uuid();
   sfx text := lower(substr(md5(random()::text || clock_timestamp()::text), 1, 6));
@@ -664,7 +664,7 @@ begin
   -- Paid with the customer's own Bonus credit: the lines carry the credit's allocations.
   perform pg_temp.as_user('o');
   perform public.adjust_customer_credit(pg_temp.fx('cust2'), 'bonus', 'increase', 200, 'Test credit', 'FC457-ADJ', null, null, pg_temp.fx('A'), gen_random_uuid());
-  select id into wallet from public.payment_methods where name = 'Wallet — Bonus Credit' and deleted_at is null;
+  select id into wallet from public.payment_methods where name = 'Redeem Products — Bonus Credit' and deleted_at is null;
   inv := public.create_invoice_with_details(pg_temp.fx('A'), pg_temp.fx('cust2'),
     jsonb_build_array(jsonb_build_object('kind', 'product', 'product_id', pg_temp.fx('socks'), 'quantity', 1),
                       jsonb_build_object('kind', 'product', 'product_id', pg_temp.fx('mat'), 'quantity', 1)),

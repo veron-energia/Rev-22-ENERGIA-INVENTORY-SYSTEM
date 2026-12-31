@@ -848,7 +848,7 @@ $$declare a uuid; b uuid; c uuid; inv uuid; spend uuid; r jsonb := '{}'; t text;
   inv := pg_temp.sell(a, jsonb_build_array(pg_temp.pkg_line()), 1000);
   perform pg_temp.change(inv, b);
   spend := pg_temp.sell(b, jsonb_build_array(jsonb_build_object('kind', 'therapy', 'therapy_service_id', pg_temp.fx('svc'), 'quantity', 1)), 0);
-  perform pg_temp.pay(spend, 40, 'Wallet — Credit Package Paid');
+  perform pg_temp.pay(spend, 40, 'Redeem Products — Credit Package Paid');
   r := r || jsonb_build_object('spent', pg_temp.status(spend) || ', Bravo ' || pg_temp.holds(b),
     'benefits', pg_temp.benefits(inv),
     'plans', pg_temp.codes(inv, 'refund_full') || ' / ' || pg_temp.codes(inv, 'cancel'));

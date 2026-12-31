@@ -98,9 +98,9 @@ end$$;
 -- The five wallet methods production has (82), where the copy has none.
 insert into public.payment_methods (name, is_active, is_wallet_credit, wallet_category, is_system)
 select v.name, true, true, v.cat, true
-  from (values ('Wallet — Paid Credit', 'paid'), ('Wallet — Bonus Credit', 'bonus'),
-               ('Wallet — Legacy Credit', 'legacy'), ('Wallet — Promotional/FOC Credit', 'promotional'),
-               ('Wallet — Exchange Credit', 'exchange')) v(name, cat)
+  from (values ('Redeem Products — Paid Credit', 'paid'), ('Redeem Products — Bonus Credit', 'bonus'),
+               ('Redeem Products — Legacy Credit', 'legacy'), ('Redeem Products — Promotional/FOC Credit', 'promotional'),
+               ('Redeem Products — Exchange Credit', 'exchange')) v(name, cat)
  where not exists (select 1 from public.payment_methods m where m.name = v.name and m.deleted_at is null);
 
 do $$
@@ -206,7 +206,7 @@ begin
            0::numeric, null::text, null::uuid, '[]'::jsonb);
   perform public.allocate_invoice_wallet_credit(inv, 100, 'paid');
   perform public.invoice_record_payments_internal(inv, jsonb_build_array(jsonb_build_object(
-    'payment_method_id', pg_temp.method('Wallet — Paid Credit'), 'amount', 100, 'payment_id', pay)));
+    'payment_method_id', pg_temp.method('Redeem Products — Paid Credit'), 'amount', 100, 'payment_id', pay)));
   update public.invoice_line_credit_allocations set payment_id = pay where invoice_id = inv and payment_id is null;
   perform pg_temp.putx('fox:inv', inv); perform pg_temp.putx('fox:pay', pay);
 end $$;
@@ -228,7 +228,7 @@ select pg_temp.check(to_regprocedure('public.credit_lot_source_group(uuid)') is 
   'M0 443 is not in yet (this suite installs it; use -v nomig=1 where it is in)');
 -- M5 a live method already named as one of the new ones stops it.
 savepoint m5;
-insert into public.payment_methods(name) values ('Wallet — Premium Bundle Paid');
+insert into public.payment_methods(name) values ('Redeem Products — Premium Bundle Paid');
 \set ON_ERROR_STOP off
 \ir ../../../supabase/443_credit_package_and_premium_bundle_credit_apart.sql
 \set m5_failed :ERROR
@@ -247,7 +247,7 @@ end $$;
 \set m6_msg :LAST_ERROR_MESSAGE
 \set ON_ERROR_STOP on
 rollback to savepoint m6;
-select pg_temp.check(:'m5_failed' = 'true' and :'m5_msg' like '443: a live payment method is already called "Wallet — Premium Bundle Paid"%'
+select pg_temp.check(:'m5_failed' = 'true' and :'m5_msg' like '443: a live payment method is already called "Redeem Products — Premium Bundle Paid"%'
     and to_regprocedure('public.credit_lot_source_group(uuid)') is null,
   'M5 a live method already using a new name stops it, changing nothing: ' || :'m5_msg');
 select pg_temp.check(:'m6_failed' = 'true' and :'m6_msg' like '443: public.customer_credit_balances(uuid) is not the version this was tested against%',
@@ -270,16 +270,16 @@ select pg_temp.check((select count(*) from public.payment_methods) = (select n_m
 select pg_temp.check((select count(*) from public.payment_methods m
                        where m.deleted_at is null and m.is_system and m.is_active and m.is_wallet_credit
                          and (m.name, m.wallet_category, m.wallet_source) in
-                             (('Wallet — Credit Package Paid', 'paid', 'credit_package'),
-                              ('Wallet — Credit Package Bonus', 'bonus', 'credit_package'),
-                              ('Wallet — Premium Bundle Paid', 'paid', 'premium_bundle'),
-                              ('Wallet — Premium Bundle Bonus', 'bonus', 'premium_bundle'))) = 4
+                             (('Redeem Products — Credit Package Paid', 'paid', 'credit_package'),
+                              ('Redeem Products — Credit Package Bonus', 'bonus', 'credit_package'),
+                              ('Redeem Products — Premium Bundle Paid', 'paid', 'premium_bundle'),
+                              ('Redeem Products — Premium Bundle Bonus', 'bonus', 'premium_bundle'))) = 4
     and (select count(*) from public.payment_methods m where m.wallet_source is not null) = 4
     and (select count(*) from public.payment_methods m
           where m.deleted_at is null and m.is_system and m.wallet_source is null
-            and (m.name, m.wallet_category) in (('Wallet — Paid Credit', 'paid'), ('Wallet — Bonus Credit', 'bonus'),
-                 ('Wallet — Legacy Credit', 'legacy'), ('Wallet — Promotional/FOC Credit', 'promotional'),
-                 ('Wallet — Exchange Credit', 'exchange'))) = 5,
+            and (m.name, m.wallet_category) in (('Redeem Products — Paid Credit', 'paid'), ('Redeem Products — Bonus Credit', 'bonus'),
+                 ('Redeem Products — Legacy Credit', 'legacy'), ('Redeem Products — Promotional/FOC Credit', 'promotional'),
+                 ('Redeem Products — Exchange Credit', 'exchange'))) = 5,
   'M3 the four methods per source are there (system, on), and the five of 82 keep their names, categories and no source');
 select pg_temp.check(to_regprocedure('public.allocate_invoice_wallet_credit(uuid,numeric,text)') is null
     and to_regprocedure('public.allocate_invoice_wallet_credit(uuid,numeric,text,text)') is not null
@@ -422,36 +422,36 @@ begin
   a := public.invoice_wallet_availability(inv);
   select string_agg((x ->> 'name') || '=' || trim_scale((x ->> 'available')::numeric) || '/' || trim_scale((x ->> 'held')::numeric),
                     '; ' order by (x ->> 'rank')::int) into v
-    from jsonb_array_elements(a -> 'methods') x where x ->> 'name' like 'Wallet —%';
-  perform pg_temp.check(v = 'Wallet — Credit Package Paid=100/1000; Wallet — Credit Package Bonus=0/100; '
-      || 'Wallet — Premium Bundle Paid=100/500; Wallet — Premium Bundle Bonus=50/50; Wallet — Paid Credit=70/70; '
-      || 'Wallet — Bonus Credit=20/20; Wallet — Legacy Credit=100/105; Wallet — Promotional/FOC Credit=15/15; '
-      || 'Wallet — Exchange Credit=12/12',
+    from jsonb_array_elements(a -> 'methods') x where x ->> 'name' like 'Redeem Products —%';
+  perform pg_temp.check(v = 'Redeem Products — Credit Package Paid=100/1000; Redeem Products — Credit Package Bonus=0/100; '
+      || 'Redeem Products — Premium Bundle Paid=100/500; Redeem Products — Premium Bundle Bonus=50/50; Redeem Products — Paid Credit=70/70; '
+      || 'Redeem Products — Bonus Credit=20/20; Redeem Products — Legacy Credit=100/105; Redeem Products — Promotional/FOC Credit=15/15; '
+      || 'Redeem Products — Exchange Credit=12/12',
     'A1 a therapy invoice (100): what each method can pay of it / what it holds, Credit Package first: ' || v);
   perform pg_temp.check((a ->> 'payable')::boolean and not (a ->> 'credit_line')::boolean
-      and (a ->> 'default_method_id')::uuid = pg_temp.method('Wallet — Credit Package Paid'),
-    'O1 when both could pay, the default is Credit Package credit (Wallet — Credit Package Paid)');
+      and (a ->> 'default_method_id')::uuid = pg_temp.method('Redeem Products — Credit Package Paid'),
+    'O1 when both could pay, the default is Credit Package credit (Redeem Products — Credit Package Paid)');
   -- An own-brand product of 40.
   inv := pg_temp.product_invoice(pg_temp.fx('cust')); perform pg_temp.putx('inv_p', inv);
   a := public.invoice_wallet_availability(inv);
   select string_agg((x ->> 'name') || '=' || trim_scale((x ->> 'available')::numeric), '; ' order by (x ->> 'rank')::int) into v
-    from jsonb_array_elements(a -> 'methods') x where x ->> 'name' like 'Wallet —%';
-  perform pg_temp.check(v = 'Wallet — Credit Package Paid=0; Wallet — Credit Package Bonus=40; '
-      || 'Wallet — Premium Bundle Paid=40; Wallet — Premium Bundle Bonus=40; Wallet — Paid Credit=40; '
-      || 'Wallet — Bonus Credit=20; Wallet — Legacy Credit=40; Wallet — Promotional/FOC Credit=15; Wallet — Exchange Credit=12',
+    from jsonb_array_elements(a -> 'methods') x where x ->> 'name' like 'Redeem Products —%';
+  perform pg_temp.check(v = 'Redeem Products — Credit Package Paid=0; Redeem Products — Credit Package Bonus=40; '
+      || 'Redeem Products — Premium Bundle Paid=40; Redeem Products — Premium Bundle Bonus=40; Redeem Products — Paid Credit=40; '
+      || 'Redeem Products — Bonus Credit=20; Redeem Products — Legacy Credit=40; Redeem Products — Promotional/FOC Credit=15; Redeem Products — Exchange Credit=12',
     'A2 a product-only invoice (40): Credit Package Paid credit (therapy sessions only) can pay none of it: ' || v);
-  perform pg_temp.check((a ->> 'default_method_id')::uuid = pg_temp.method('Wallet — Credit Package Bonus'),
-    'O2 the default is the first method that can pay: here Wallet — Credit Package Bonus');
+  perform pg_temp.check((a ->> 'default_method_id')::uuid = pg_temp.method('Redeem Products — Credit Package Bonus'),
+    'O2 the default is the first method that can pay: here Redeem Products — Credit Package Bonus');
   -- Exactly what is available is accepted; a cent more is not (the same rules as payment).
   perform pg_temp.check(pg_temp.err(format('select public.record_invoice_payment(%L, %L, %L)', pg_temp.fx('inv_t'),
-      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Premium Bundle Bonus'), 'amount', 50.01)),
+      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Premium Bundle Bonus'), 'amount', 50.01)),
       gen_random_uuid())) like '%Only 50.00 of the requested 50.01 could be funded by eligible credit%',
     'A3 a cent more than available is refused, as the server would');
   perform pg_temp.check(pg_temp.err(format('select public.record_invoice_payment(%L, %L, %L)', pg_temp.fx('inv_p'),
-      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Credit Package Paid'), 'amount', 1)),
+      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Credit Package Paid'), 'amount', 1)),
       gen_random_uuid())) like '%Only 0.00 of the requested 1.00 could be funded by eligible credit%'
       or pg_temp.err(format('select public.record_invoice_payment(%L, %L, %L)', pg_temp.fx('inv_p'),
-      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Credit Package Paid'), 'amount', 1)),
+      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Credit Package Paid'), 'amount', 1)),
       gen_random_uuid())) like '%Only 0 of the requested 1.00 could be funded by eligible credit%',
     'A4 a method with nothing available for the invoice is refused at payment too');
   -- An invoice that sells credit offers none.
@@ -460,7 +460,7 @@ begin
   a := public.invoice_wallet_availability(inv);
   perform pg_temp.check(not (a ->> 'payable')::boolean and (a ->> 'credit_line')::boolean and a ->> 'default_method_id' is null
       and (select bool_and((x ->> 'available')::numeric = 0) from jsonb_array_elements(a -> 'methods') x)
-      and (pg_temp.avail(inv, 'Wallet — Credit Package Paid') ->> 'held')::numeric = 1000,
+      and (pg_temp.avail(inv, 'Redeem Products — Credit Package Paid') ->> 'held')::numeric = 1000,
     'A5 an invoice that sells a Credit Package: no method can pay any of it (held still shown)');
 end $$;
 
@@ -473,10 +473,10 @@ begin
   -- Premium Bundle Paid 30: two payment rows, one per source.
   before_rows := (select count(*) from public.invoice_payments where invoice_id = inv);
   perform public.record_invoice_payment(inv, jsonb_build_array(
-    jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Credit Package Paid'), 'amount', 50),
-    jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Premium Bundle Paid'), 'amount', 30)), gen_random_uuid());
-  select id into p1 from public.invoice_payments where invoice_id = inv and payment_method_id = pg_temp.method('Wallet — Credit Package Paid');
-  select id into p2 from public.invoice_payments where invoice_id = inv and payment_method_id = pg_temp.method('Wallet — Premium Bundle Paid');
+    jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Credit Package Paid'), 'amount', 50),
+    jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Premium Bundle Paid'), 'amount', 30)), gen_random_uuid());
+  select id into p1 from public.invoice_payments where invoice_id = inv and payment_method_id = pg_temp.method('Redeem Products — Credit Package Paid');
+  select id into p2 from public.invoice_payments where invoice_id = inv and payment_method_id = pg_temp.method('Redeem Products — Premium Bundle Paid');
   perform pg_temp.check((select count(*) from public.invoice_payments where invoice_id = inv) = before_rows + 2
       and pg_temp.pay_sources(p1) = 'credit_package' and pg_temp.pay_sources(p2) = 'premium_bundle'
       and (select sum(amount) from public.invoice_line_credit_allocations where payment_id = p1) = 50
@@ -485,11 +485,11 @@ begin
              join public.customer_credit_lots l on l.id = a.lot_id where a.payment_id in (p1, p2)),
     'X1/P1 one invoice paid from both: two payment rows, Credit Package Paid from package Paid credit, Premium Bundle Paid from bundle Paid credit');
   -- P2: 'Wallet — Paid Credit' draws only 'other' Paid credit (the opening balance).
-  p3 := pg_temp.pay(inv, 'Wallet — Paid Credit', 20);
+  p3 := pg_temp.pay(inv, 'Redeem Products — Paid Credit', 20);
   perform pg_temp.check(pg_temp.pay_sources(p3) = 'other'
       and (select bool_and(a.lot_id = pg_temp.fx('other_paid_lot')) from public.invoice_line_credit_allocations a where a.payment_id = p3)
       and (select status::text from public.invoices where id = inv) = 'paid',
-    'P2 Wallet — Paid Credit pays from other Paid credit only (the opening balance), and the invoice is paid');
+    'P2 Redeem Products — Paid Credit pays from other Paid credit only (the opening balance), and the invoice is paid');
   s := public.invoice_payment_credit_sources(inv);
   perform pg_temp.check(s -> p1::text = '["credit_package"]'::jsonb and s -> p2::text = '["premium_bundle"]'::jsonb
       and s -> p3::text = '["other"]'::jsonb
@@ -498,19 +498,19 @@ begin
 
   -- P3: the Bonus methods on the product invoice (40): 10 each.
   inv := pg_temp.fx('inv_p');
-  p1 := pg_temp.pay(inv, 'Wallet — Credit Package Bonus', 10);
-  p2 := pg_temp.pay(inv, 'Wallet — Premium Bundle Bonus', 10);
-  p3 := pg_temp.pay(inv, 'Wallet — Bonus Credit', 10);
+  p1 := pg_temp.pay(inv, 'Redeem Products — Credit Package Bonus', 10);
+  p2 := pg_temp.pay(inv, 'Redeem Products — Premium Bundle Bonus', 10);
+  p3 := pg_temp.pay(inv, 'Redeem Products — Bonus Credit', 10);
   perform pg_temp.check(pg_temp.pay_sources(p1) = 'credit_package' and pg_temp.pay_sources(p2) = 'premium_bundle'
       and pg_temp.pay_sources(p3) = 'other'
       and (select bool_and(l.category = 'bonus') from public.invoice_line_credit_allocations a
              join public.customer_credit_lots l on l.id = a.lot_id where a.payment_id in (p1, p2, p3)),
-    'P3 the Bonus methods: Credit Package Bonus, Premium Bundle Bonus and Wallet — Bonus Credit each from its own Bonus credit');
+    'P3 the Bonus methods: Credit Package Bonus, Premium Bundle Bonus and Redeem Products — Bonus Credit each from its own Bonus credit');
   -- P4: Bonus Credit has no other Bonus left (20 - 10 = 10): 10.01 is refused, though bundle Bonus is there.
   perform pg_temp.check(pg_temp.err(format('select public.record_invoice_payment(%L, %L, %L)', inv,
-      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Bonus Credit'), 'amount', 10.01)),
+      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Bonus Credit'), 'amount', 10.01)),
       gen_random_uuid())) like '%could be funded by eligible credit%',
-    'P4 Wallet — Bonus Credit never reaches Credit Package or Premium Bundle Bonus credit');
+    'P4 Redeem Products — Bonus Credit never reaches Credit Package or Premium Bundle Bonus credit');
 end $$;
 
 -- P5: a customer holding only Premium Bundle credit: Wallet — Paid Credit pays nothing; Premium Bundle Paid does.
@@ -521,15 +521,15 @@ begin
   inv := public.create_invoice(pg_temp.fx('st'), pg_temp.fx('delta'), null::uuid,
            jsonb_build_array(jsonb_build_object('kind', 'therapy', 'therapy_service_id', pg_temp.fx('svc'), 'quantity', 1)),
            0::numeric, null::text, null::uuid, '[]'::jsonb);
-  perform pg_temp.check((pg_temp.avail(inv, 'Wallet — Paid Credit') ->> 'available')::numeric = 0
-      and (pg_temp.avail(inv, 'Wallet — Paid Credit') ->> 'held')::numeric = 0
-      and (pg_temp.avail(inv, 'Wallet — Premium Bundle Paid') ->> 'available')::numeric = 100
-      and (public.invoice_wallet_availability(inv) ->> 'default_method_id')::uuid = pg_temp.method('Wallet — Premium Bundle Paid')
+  perform pg_temp.check((pg_temp.avail(inv, 'Redeem Products — Paid Credit') ->> 'available')::numeric = 0
+      and (pg_temp.avail(inv, 'Redeem Products — Paid Credit') ->> 'held')::numeric = 0
+      and (pg_temp.avail(inv, 'Redeem Products — Premium Bundle Paid') ->> 'available')::numeric = 100
+      and (public.invoice_wallet_availability(inv) ->> 'default_method_id')::uuid = pg_temp.method('Redeem Products — Premium Bundle Paid')
       and pg_temp.err(format('select public.record_invoice_payment(%L, %L, %L)', inv,
-            jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Paid Credit'), 'amount', 10)),
+            jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Paid Credit'), 'amount', 10)),
             gen_random_uuid())) like '%could be funded by eligible credit%',
-    'P5 bundle credit only: Wallet — Paid Credit can pay none of it and is refused; the default is Premium Bundle Paid');
-  p := pg_temp.pay(inv, 'Wallet — Premium Bundle Paid', 100);
+    'P5 bundle credit only: Redeem Products — Paid Credit can pay none of it and is refused; the default is Premium Bundle Paid');
+  p := pg_temp.pay(inv, 'Redeem Products — Premium Bundle Paid', 100);
   perform pg_temp.check(pg_temp.pay_sources(p) = 'premium_bundle', 'P6 Premium Bundle Paid pays it');
 end $$;
 
@@ -539,14 +539,14 @@ declare inv uuid; p uuid; p2 uuid; p3 uuid;
 begin
   perform set_config('request.jwt.claim.sub', pg_temp.fx('owner')::text, true);
   inv := pg_temp.therapy_invoice(1);
-  p := pg_temp.pay(inv, 'Wallet — Legacy Credit', 100);
-  p2 := pg_temp.pay(pg_temp.product_invoice(pg_temp.fx('cust')), 'Wallet — Promotional/FOC Credit', 15);
-  p3 := pg_temp.pay(pg_temp.product_invoice(pg_temp.fx('cust')), 'Wallet — Exchange Credit', 12);
+  p := pg_temp.pay(inv, 'Redeem Products — Legacy Credit', 100);
+  p2 := pg_temp.pay(pg_temp.product_invoice(pg_temp.fx('cust')), 'Redeem Products — Promotional/FOC Credit', 15);
+  p3 := pg_temp.pay(pg_temp.product_invoice(pg_temp.fx('cust')), 'Redeem Products — Exchange Credit', 12);
   perform pg_temp.check(pg_temp.pay_sources(p) = 'premium_bundle,other'
       and (select sum(amount) from public.invoice_line_credit_allocations where payment_id = p and lot_id = pg_temp.fx('other_legacy_lot')) = 60
       and (select sum(amount) from public.invoice_line_credit_allocations where payment_id = p and lot_id = pg_temp.fx('linked_lot')) = 40
       and pg_temp.pay_sources(p2) = 'other' and pg_temp.pay_sources(p3) = 'other',
-    'P7 Wallet — Legacy Credit draws Legacy credit of any source (the older opening balance first, then the linked lot); Promotional/FOC and Exchange as before');
+    'P7 Redeem Products — Legacy Credit draws Legacy credit of any source (the older opening balance first, then the linked lot); Promotional/FOC and Exchange as before');
   perform pg_temp.check(public.invoice_payment_credit_sources(inv) -> p::text = '["premium_bundle", "other"]'::jsonb,
     'L2 a payment that drew on two sources lists both, Premium Bundle before Other');
 end $$;
@@ -566,7 +566,7 @@ begin
   perform pg_temp.check((select (x ->> 'rank')::int from jsonb_array_elements(public.invoice_wallet_availability(inv) -> 'methods') x
                            where x ->> 'name' = 'T443 Any Wallet')
                         > (select max((x ->> 'rank')::int) from jsonb_array_elements(public.invoice_wallet_availability(inv) -> 'methods') x
-                            where x ->> 'name' like 'Wallet —%'),
+                            where x ->> 'name' like 'Redeem Products —%'),
     'O4 other wallet methods are listed after the nine Wallet methods');
 end $$;
 
@@ -579,7 +579,7 @@ begin
   inv := pg_temp.therapy_invoice(1);
   select id into lot from public.customer_credit_lots where customer_id = pg_temp.fx('cust') and source_type = 'premium_bundle' and category = 'paid';
   before := (select remaining_amount from public.customer_credit_lots where id = lot);
-  p := pg_temp.pay(inv, 'Wallet — Premium Bundle Paid', 100);
+  p := pg_temp.pay(inv, 'Redeem Products — Premium Bundle Paid', 100);
   select id into item from public.invoice_items where invoice_id = inv;
   perform public.refund_invoice_recorded(inv, jsonb_build_array(jsonb_build_object('invoice_item_id', item, 'amount', 100)),
     jsonb_build_array(jsonb_build_object('payment_id', p, 'amount', 100)), '[]'::jsonb, 'T443 refund', gen_random_uuid());
@@ -590,9 +590,9 @@ begin
 
   -- R2: a correction keeps the method, and so the source.
   inv := pg_temp.therapy_invoice(1);
-  p := pg_temp.pay(inv, 'Wallet — Credit Package Paid', 60);
+  p := pg_temp.pay(inv, 'Redeem Products — Credit Package Paid', 60);
   perform public.record_invoice_payment(inv, jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.fx('cash'), 'amount', 40)), gen_random_uuid());
-  r := public.correct_invoice_payment(p, 50, public.sg_today(), pg_temp.method('Wallet — Credit Package Paid'), 'T443 fifty, not sixty', gen_random_uuid());
+  r := public.correct_invoice_payment(p, 50, public.sg_today(), pg_temp.method('Redeem Products — Credit Package Paid'), 'T443 fifty, not sixty', gen_random_uuid());
   rep := (r ->> 'replacement_id')::uuid;
   perform pg_temp.check(pg_temp.pay_sources(rep) = 'credit_package'
       and (select sum(amount) from public.invoice_line_credit_allocations where payment_id = rep) = 50
@@ -607,9 +607,9 @@ begin
   -- from Premium Bundle credit again (the method alone now pays other credit).
   inv := pg_temp.fx('fox:inv'); p := pg_temp.fx('fox:pay');
   perform pg_temp.check(public.invoice_payment_credit_sources(inv) -> p::text = '["premium_bundle"]'::jsonb,
-    'L4 a past Wallet — Paid Credit payment of Premium Bundle credit reads its source: Premium Bundle');
+    'L4 a past Redeem Products — Paid Credit payment of Premium Bundle credit reads its source: Premium Bundle');
   v := pg_temp.err(format('select public.correct_invoice_payment(%L, 90, public.sg_today(), %L, %L, %L)', p,
-         pg_temp.method('Wallet — Paid Credit'), 'T443 ninety', gen_random_uuid()));
+         pg_temp.method('Redeem Products — Paid Credit'), 'T443 ninety', gen_random_uuid()));
   rep := (select id from public.invoice_payments where corrects_payment_id = p and entry_kind = 'correction_replacement');
   perform pg_temp.check(v = 'ok' and pg_temp.pay_sources(rep) = 'premium_bundle'
       and (select sum(amount) from public.invoice_line_credit_allocations where payment_id = rep) = 90,
@@ -618,19 +618,19 @@ begin
   -- R4: a refunded wallet payment cannot change where its credit comes from
   -- (two sessions paid from Premium Bundle Paid credit, one refunded).
   inv := pg_temp.therapy_invoice(2);
-  p := pg_temp.pay(inv, 'Wallet — Premium Bundle Paid', 200);
+  p := pg_temp.pay(inv, 'Redeem Products — Premium Bundle Paid', 200);
   select id into item from public.invoice_items where invoice_id = inv;
   perform public.refund_invoice_recorded(inv, jsonb_build_array(jsonb_build_object('invoice_item_id', item, 'amount', 100)),
     jsonb_build_array(jsonb_build_object('payment_id', p, 'amount', 100)), '[]'::jsonb, 'T443 part refund', gen_random_uuid());
   v := pg_temp.err(format('select public.correct_invoice_payment(%L, 200, public.sg_today(), %L, %L, %L)', p,
-         pg_temp.method('Wallet — Credit Package Paid'), 'T443 other source', gen_random_uuid()));
+         pg_temp.method('Redeem Products — Credit Package Paid'), 'T443 other source', gen_random_uuid()));
   perform pg_temp.check(v like '%A refunded wallet payment requires source review before changing where its credit comes from%',
     'R4 a part-refunded Premium Bundle payment cannot be moved to Credit Package credit: ' || v);
 end $$;
 
 -- ═════ S Protected methods ═════
 do $$
-declare m uuid := pg_temp.method('Wallet — Premium Bundle Bonus'); old uuid := pg_temp.method('Wallet — Paid Credit');
+declare m uuid := pg_temp.method('Redeem Products — Premium Bundle Bonus'); old uuid := pg_temp.method('Redeem Products — Paid Credit');
 begin
   perform pg_temp.check(pg_temp.err(format('update public.payment_methods set name = %L where id = %L', 'T443 renamed', m))
                           like '%A system wallet payment method cannot be renamed%'

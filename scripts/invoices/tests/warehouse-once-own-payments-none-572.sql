@@ -74,7 +74,7 @@ begin
   insert into warehouses(name, code) values ('X572 Warehouse', 'X572W') returning id into v; perform pg_temp.putx('wh', v);
   insert into warehouses(name, code) values ('X572 Second Warehouse', 'X572V') returning id into v; perform pg_temp.putx('wh2', v);
   insert into payment_methods(name, is_active) values ('X572 Cash', true) returning id into v; perform pg_temp.putx('cash', v);
-  perform pg_temp.putx('wallet', (select id from payment_methods where name = 'Wallet — Credit Package Paid' and is_wallet_credit and deleted_at is null));
+  perform pg_temp.putx('wallet', (select id from payment_methods where name = 'Redeem Products — Credit Package Paid' and is_wallet_credit and deleted_at is null));
   -- pr, a pair of socks at S$40; gl, gloves at S$40; ch, a chair at S$60
   for x in select * from (values ('pr', 'X572 Socks', 40), ('gl', 'X572 Gloves', 40), ('ch', 'X572 Chair', 60)) y(k, n, p) loop
     insert into products(name, sku, product_type) values (x.n, 'X572-' || x.k, 'own') returning id into v; perform pg_temp.putx(x.k, v);

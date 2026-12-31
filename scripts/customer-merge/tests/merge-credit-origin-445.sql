@@ -447,9 +447,9 @@ end $t$;
 -- The five wallet methods production has (82), where the copy has none.
 insert into public.payment_methods (name, is_active, is_wallet_credit, wallet_category, is_system)
 select v.name, true, true, v.cat, true
-  from (values ('Wallet — Paid Credit', 'paid'), ('Wallet — Bonus Credit', 'bonus'),
-               ('Wallet — Legacy Credit', 'legacy'), ('Wallet — Promotional/FOC Credit', 'promotional'),
-               ('Wallet — Exchange Credit', 'exchange')) v(name, cat)
+  from (values ('Redeem Products — Paid Credit', 'paid'), ('Redeem Products — Bonus Credit', 'bonus'),
+               ('Redeem Products — Legacy Credit', 'legacy'), ('Redeem Products — Promotional/FOC Credit', 'promotional'),
+               ('Redeem Products — Exchange Credit', 'exchange')) v(name, cat)
  where not exists (select 1 from public.payment_methods m where m.name = v.name and m.deleted_at is null);
 
 do $$
@@ -588,7 +588,7 @@ begin
   -- Sierra (for X) has spent wallet credit: an opening balance, 40 of it on a product.
   perform public.add_legacy_credit(pg_temp.fx('sierra'), 'paid', 50, public.sg_today() - 400, st, 'T445-OB-S', 'T445 Sierra opening', public.sg_today() - 5, gen_random_uuid());
   inv := pg_temp.invoice(pg_temp.fx('sierra'), pg_temp.product('own'));
-  perform pg_temp.pay(inv, 'Wallet — Paid Credit', 40);
+  perform pg_temp.pay(inv, 'Redeem Products — Paid Credit', 40);
 end $$;
 
 -- ═════ M Install ═════
@@ -1027,37 +1027,37 @@ begin
   a := public.invoice_wallet_availability(inv);
   select string_agg((x ->> 'name') || '=' || trim_scale((x ->> 'available')::numeric) || '/' || trim_scale((x ->> 'held')::numeric),
                     '; ' order by (x ->> 'rank')::int) into v
-    from jsonb_array_elements(a -> 'methods') x where x ->> 'name' like 'Wallet —%';
-  perform pg_temp.check(v = 'Wallet — Credit Package Paid=100/2080; Wallet — Credit Package Bonus=40/100; '
-      || 'Wallet — Premium Bundle Paid=140/1000; Wallet — Premium Bundle Bonus=70/70; Wallet — Paid Credit=95/95; '
-      || 'Wallet — Bonus Credit=20/20; Wallet — Legacy Credit=105/105; Wallet — Promotional/FOC Credit=15/15; '
-      || 'Wallet — Exchange Credit=12/12',
+    from jsonb_array_elements(a -> 'methods') x where x ->> 'name' like 'Redeem Products —%';
+  perform pg_temp.check(v = 'Redeem Products — Credit Package Paid=100/2080; Redeem Products — Credit Package Bonus=40/100; '
+      || 'Redeem Products — Premium Bundle Paid=140/1000; Redeem Products — Premium Bundle Bonus=70/70; Redeem Products — Paid Credit=95/95; '
+      || 'Redeem Products — Bonus Credit=20/20; Redeem Products — Legacy Credit=105/105; Redeem Products — Promotional/FOC Credit=15/15; '
+      || 'Redeem Products — Exchange Credit=12/12',
     'A1 Record Payment holds Kilo''s merged credit under its own methods (what each can pay of a session and a product / what it holds): ' || v);
   -- W1 Credit Package Paid pays the session (package Paid credit buys therapy sessions).
-  p := pg_temp.pay(inv, 'Wallet — Credit Package Paid', 100);
+  p := pg_temp.pay(inv, 'Redeem Products — Credit Package Paid', 100);
   perform pg_temp.put('w1_pay', p::text); perform pg_temp.putx('w1_inv', inv);
   perform pg_temp.put('w1_lots', (select string_agg(a.lot_id::text || ':' || a.amount, ',' order by a.lot_id) from public.invoice_line_credit_allocations a where a.payment_id = p));
   perform pg_temp.check(pg_temp.pay_lots(p) = 'credit_package:paid'
       and (select bool_and(l.customer_id = k and l.reassigned_from_lot_id is not null) from public.invoice_line_credit_allocations a
              join public.customer_credit_lots l on l.id = a.lot_id where a.payment_id = p),
-    'W1 Wallet — Credit Package Paid pays the session from Kilo''s merged package Paid credit');
+    'W1 Redeem Products — Credit Package Paid pays the session from Kilo''s merged package Paid credit');
   -- W2 Credit Package Bonus pays the product, not a session.
-  p := pg_temp.pay(inv, 'Wallet — Credit Package Bonus', 40);
+  p := pg_temp.pay(inv, 'Redeem Products — Credit Package Bonus', 40);
   perform pg_temp.check(pg_temp.pay_lots(p) = 'credit_package:bonus'
       and (select a.lot_id from public.invoice_line_credit_allocations a where a.payment_id = p) = pg_temp.kept(pg_temp.fx('p_bonus'))
       and (select status::text from public.invoices where id = inv) = 'paid',
-    'W2 Wallet — Credit Package Bonus pays the own-brand product from the merged package Bonus');
+    'W2 Redeem Products — Credit Package Bonus pays the own-brand product from the merged package Bonus');
   inv := pg_temp.invoice(k, pg_temp.therapy(1));
   perform pg_temp.check(pg_temp.err(format('select public.record_invoice_payment(%L, %L, %L)', inv,
-      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Credit Package Bonus'), 'amount', 1)),
+      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Credit Package Bonus'), 'amount', 1)),
       gen_random_uuid())) like '%could be funded by eligible credit%',
     'W3 the merged package Bonus still cannot pay a therapy session (its rule)');
   -- W4 Paid Credit (other Paid only): 95 = Kilo's 25 + Mike's opening 70; not a cent more.
   perform pg_temp.check(pg_temp.err(format('select public.record_invoice_payment(%L, %L, %L)', inv,
-      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Wallet — Paid Credit'), 'amount', 95.01)),
+      jsonb_build_array(jsonb_build_object('payment_method_id', pg_temp.method('Redeem Products — Paid Credit'), 'amount', 95.01)),
       gen_random_uuid())) like '%Only 95.00 of the requested 95.01 could be funded by eligible credit%',
-    'W4 Wallet — Paid Credit reaches other Paid credit only (95), never the merged package or bundle Paid');
-  p := pg_temp.pay(inv, 'Wallet — Paid Credit', 95);
+    'W4 Redeem Products — Paid Credit reaches other Paid credit only (95), never the merged package or bundle Paid');
+  p := pg_temp.pay(inv, 'Redeem Products — Paid Credit', 95);
   perform pg_temp.check(pg_temp.pay_lots(p) = 'other:paid'
       and (select count(distinct a.lot_id) from public.invoice_line_credit_allocations a where a.payment_id = p) = 2,
     'W5 it pays 95 from Kilo''s own opening balance and Mike''s, carried over');
@@ -1066,17 +1066,17 @@ begin
   -- the Legacy linked to his bundle line (Premium Bundle).
   inv := pg_temp.invoice(k, pg_temp.product('third') || pg_temp.product('own') || pg_temp.product('own') || pg_temp.product('own'));
   perform pg_temp.putx('w6_inv', inv);
-  p := pg_temp.pay(inv, 'Wallet — Premium Bundle Paid', 18);
+  p := pg_temp.pay(inv, 'Redeem Products — Premium Bundle Paid', 18);
   v := pg_temp.pay_lots(p);
-  p := pg_temp.pay(inv, 'Wallet — Premium Bundle Bonus', 20);
+  p := pg_temp.pay(inv, 'Redeem Products — Premium Bundle Bonus', 20);
   v := v || ' ' || pg_temp.pay_lots(p);
-  p := pg_temp.pay(inv, 'Wallet — Bonus Credit', 20);
+  p := pg_temp.pay(inv, 'Redeem Products — Bonus Credit', 20);
   v := v || ' ' || pg_temp.pay_lots(p);
-  p := pg_temp.pay(inv, 'Wallet — Promotional/FOC Credit', 15);
+  p := pg_temp.pay(inv, 'Redeem Products — Promotional/FOC Credit', 15);
   v := v || ' ' || pg_temp.pay_lots(p);
-  p := pg_temp.pay(inv, 'Wallet — Exchange Credit', 12);
+  p := pg_temp.pay(inv, 'Redeem Products — Exchange Credit', 12);
   v := v || ' ' || pg_temp.pay_lots(p);
-  p := pg_temp.pay(inv, 'Wallet — Legacy Credit', 65);
+  p := pg_temp.pay(inv, 'Redeem Products — Legacy Credit', 65);
   v := v || ' ' || pg_temp.pay_lots(p);
   perform pg_temp.check(v = 'premium_bundle:paid premium_bundle:bonus other:bonus other:promotional other:exchange other:legacy,premium_bundle:legacy'
       and (select status::text from public.invoices where id = inv) = 'paid'
